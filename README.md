@@ -1,38 +1,170 @@
-# ComfyUI MiniMax H3 v3 Full Pro - Google Colab Launcher
+# ComfyColab — MiniMax H3 Director
 
-Bộ script 1-Click khởi tạo **ComfyUI** kèm **8 Workflow MiniMax H3 Full Pro** trên **Google Colab Pro** (hỗ trợ G4 / L4 / A100), kết nối thẳng qua **Cloudflare Quick Tunnel** và tự động nạp sẵn workflow tối ưu trên trình duyệt.
-
----
-
-## 1. Cấu trúc tối ưu v3 Full Pro (Gói 2)
-
-- **Tự tách nền ảnh mẫu (`H3AutoNeutralBG`):** Tự động tách nền ảnh nhân vật trước khi đưa vào `Ref2VA` sang nền xám trung tính (`0.5`), giúp khóa nhận diện khuôn mặt và trang phục sạch sẽ mà không bị lẫn ánh sáng nền cũ.
-- **Tăng tốc & da thật hơn (`Pika H3 Flex 6-step` + `Turbo LoRAs` + `Realism LoRA`):** Mặc định dùng bản tinh chỉnh `Pika H3 Flex` 6 bước (hoặc Turbo 4/8 bước), kết hợp tải sẵn `fal/MiniMax-H3-Realism-People-LoRA` (từ khóa `r34l1sm`) để giảm hiện tượng "da nhựa bóng dầu".
-- **2-Pass 3D Latent Upscale (`LBH-123-AI`):** Render thô nhanh ở độ phân giải thấp, phóng đại trực tiếp trong không gian latent 24-channel (giữ nguyên âm thanh stereo gốc) rồi vẽ tinh chỉnh lại lỗ chân lông/tóc/vải mà không qua vòng lặp VAE 5B nặng nề.
-- **Cứu nét mặt cảnh xa (`Carasibana/ComfyUI-H3-FaceRefine`):** Tự động dò mặt trên từng frame bằng `face_yolov8m.pt`, vẽ lại vùng mặt sắc nét và ghép khớp audio/lip-sync.
-- **Khử ám đỏ + Upscale 2x trên GPU Colab (`H3AutoColorBalance` + `RealESRGAN_x2plus`):** Triệt tiêu tông da ám đỏ đặc trưng của H3 và phóng đại 2x lên ~1080p ngay trên GPU Colab (thay thế cho RTX VSR vốn không chạy được trên Linux/Colab).
+Bộ công cụ Windows tự động hóa sản xuất video **MiniMax H3** trên **ComfyUI + Google Colab Pro** (hỗ trợ đa tài khoản, đa GPU song song, quản lý ảnh tham chiếu, võ thuật/hành động chuyên dụng và thông báo Telegram).
 
 ---
 
-## 2. Bộ 8 Workflow đã cài sẵn
+## 1. Tính năng nổi bật
 
-Mở nhanh từ cửa sổ `Start-ComfyH3.bat` hoặc nhấn **`W`** trong giao diện ComfyUI:
-
-1. **`01_MiniMax_H3_FL2VA_T2V_Pro.json`** — Phím **`[O]`** *(Mặc định)*: Text → Video + Audio (Pika Flex 6-step + Khử ám đỏ + Upscale 2x).
-2. **`02_MiniMax_H3_FL2VA_I2V_Pro.json`** — Phím **`[I]`**: Ảnh đầu/cuối → Video + Audio (Pika Flex 6-step + Khử ám đỏ + Upscale 2x).
-3. **`03_MiniMax_H3_Ref2VA_Pro.json`** — Phím **`[R]`**: Reference-to-Video (Auto Tách nền xám + Pika Flex 6-step + Khử ám đỏ + Upscale 2x).
-4. **`04_MiniMax_H3_3D_Latent_Upscale_I2V.json`**: 2-Pass 3D Latent Upscale I2V (tùy chọn bật thêm `RealESRGAN_x2plus` bằng `Ctrl+B`).
-5. **`05_MiniMax_H3_3D_Latent_Upscale_Ref2VA.json`** — Phím **`[U]`**: Auto Tách nền + 2-Pass 3D Latent Upscale Ref2VA (chuyên trị da nhựa, tóc bệt).
-6. **`06_MiniMax_H3_FaceRefine_PostProcess.json`** — Phím **`[F]`**: Xử lý hậu kỳ cứu nét mặt nhỏ/cảnh xa trên video đã xuất và giữ lip-sync.
-7. **`07_MiniMax_H3_Image_T2I.json`** — Phím **`[G]`**: Tạo ảnh bằng **MiniMax H3 Image** (6-step).
-8. **`08_MiniMax_H3_Image_Edit.json`** — Phím **`[E]`**: Sửa ảnh / ghép nhiều ảnh tham chiếu (`<Picture 1>`, `<Picture 2>`).
-
-> **Mẹo `Ctrl + B`:** Trong mọi workflow, bạn có thể click vào các node màu (`Auto Tach Nen Xam`, `Khu Am Do`, `Upscale 2x RealESRGAN`) rồi nhấn **`Ctrl + B`** để bật/tắt tức thì.
+- **Giao diện Desktop Windows (`Start-H3Director.bat`)**: Điều khiển toàn bộ quy trình từ kịch bản JSON đến video hoàn chỉnh, không cần thao tác tay từng node trên ComfyUI.
+- **Quản lý đa Profile & Đa GPU thông minh**:
+  - Hỗ trợ nhiều tài khoản Google Colab độc lập (`OAuth ADC`), tài khoản Colab mặc định hoặc ComfyUI Local/LAN/Tunnel (`Custom URL`).
+  - **Tự động xin lại GPU mỗi 10 giây** khi Colab hết GPU trống, hiển thị đếm ngược trực tiếp và cho phép bấm **`✖ Hủy chờ GPU`** bất cứ lúc nào.
+  - **Worker Pool đa GPU**: Tự động chia các cảnh cho những GPU đang rảnh (kiểm tra `/queue` thực tế, ưu tiên GPU mạnh hơn và giữ thứ tự phụ thuộc `@PREV_LAST_FRAME`).
+- **Quản lý Ảnh tham chiếu linh động (`assets\`)**:
+  - Phân biệt rõ ảnh nhân vật (`remove_bg: true` → tự tách nền xám `H3AutoNeutralBG`) và ảnh bối cảnh/khung đầu (`remove_bg: false` → giữ nguyên nền).
+  - Tự động tạo ảnh còn thiếu bằng **MiniMax H3 Image (T2I)** hoặc chỉnh sửa/đổi trang phục nhân vật bằng **MiniMax H3 Image Edit** (`<Picture 1..3>`).
+  - Trích xuất khung hình bất kỳ từ video đã render hoặc video trên máy để dùng làm ảnh tham chiếu cho cảnh tiếp theo.
+- **Chế độ Võ thuật / Hành động cho từng phân cảnh**:
+  - Tích hợp sẵn bộ LoRA hành động trên Colab (`H3_COMBAT_V3`, `Bunny_weapon_combatV1`, `GunFu`) cùng preset sampler `euler/beta` hoặc `res_multistep/simple`.
+  - Tùy chọn gắn video mẫu chuyển động (`<Video 1>`) và âm thanh (`<Audio 1>`) cho từng cảnh.
+- **Thông báo Telegram Bot & Hậu kỳ**:
+  - Tự động gửi tin nhắn Telegram khi tác vụ hoàn thành hoặc gặp lỗi dừng.
+  - Tự động Resume các cảnh chưa xong, xuất phụ đề `.SRT` và ghép video hoàn chỉnh bằng FFmpeg.
 
 ---
 
-## 3. Hướng dẫn nhanh
+## 2. Yêu cầu hệ thống & Cài đặt lần đầu
 
-1. **Lần đầu:** Click đúp **`Setup-FirstTime.bat`**.
-2. **Hàng ngày:** Click đúp **`Start-ComfyH3.bat`**, bấm **`Enter`** (`[0] TU DONG: G4 -> L4 -> A100`).
-3. **Xong việc:** Bấm **`S`** trong cửa sổ launcher (hoặc chạy **`Stop-ComfyH3.bat`**) để kéo video về `outputs\` và tắt GPU Colab.
+- **Hệ điều hành**: Windows 10 / 11
+- **Python**: 3.10 trở lên (có sẵn `tkinter`, `pip`)
+- **Tài khoản**: Google Colab Pro (khuyến nghị) hoặc máy chủ ComfyUI có sẵn MiniMax H3
+
+### Các bước cài đặt:
+1. Click đúp **`Setup-FirstTime.bat`** để cài đặt `google-colab-cli`, xác thực tài khoản Google mặc định (`acc1`) và kiểm tra SSH key.
+2. Cài các thư viện Python dùng cho giao diện desktop (nếu chưa có):
+   ```powershell
+   pip install pillow requests websocket-client opencv-python
+   ```
+3. *(Tùy chọn)* Nếu muốn dùng tính năng **Ghép video (FFmpeg)** trong Tab 4, cài đặt `ffmpeg` và thêm vào `PATH` của Windows.
+
+---
+
+## 3. Hướng dẫn sử dụng MiniMax H3 Director
+
+Mở phần mềm bằng cách click đúp **`Start-H3Director.bat`**.
+
+### Bước 1 — Kết nối GPU (Tab `1. Kết nối & GPU (Profiles)`)
+1. Chọn profile có sẵn (`acc1`) hoặc bấm **`+ Tạo Profile mới...`** để thêm tài khoản Google Colab thứ 2, thứ 3... hoặc thêm ComfyUI URL trực tiếp.
+2. Với profile Colab mới tạo, bấm **`🔑 Đăng nhập Google`**, mở link xác thực (nên dùng cửa sổ Ẩn danh của đúng tài khoản Google đó) và dán mã xác thực.
+3. Chọn GPU ưu tiên (`AUTO`, `G4`, `L4`, `A100`) rồi bấm **`▶ Khởi động & Kết nối GPU`** (hoặc dùng thanh chọn nhanh ở phía trên).
+   - Nếu Colab tạm hết GPU trống, phần mềm sẽ **tự động yêu cầu lại sau mỗi 10 giây** cho đến khi cấp được GPU và khởi chạy ComfyUI xong.
+   - Bấm **`✖ Hủy chờ GPU`** nếu muốn dừng chờ giữa chừng.
+   - Nếu ComfyUI đã chạy sẵn từ trước, bấm **`🔗 Kết nối nhanh`** để gắn lại ngay lập tức.
+4. Khi không dùng nữa, bấm **`⏹ Ngắt & TẮT GPU Colab`** để dừng tính Compute Units.
+
+### Bước 2 — Chuẩn bị Ảnh tham chiếu (Tab `2. Ảnh tham chiếu (Assets)`)
+- Chọn file kịch bản JSON ở thanh trên cùng (mặc định tự mở `kich-ban\gate_keeper_tap_3_canh_1-5_standard.json`).
+- Ảnh tham chiếu được lưu mặc định trong thư mục **`assets\`**.
+- Với mỗi Asset:
+  - Tích **`Tách nền xám`** (`remove_bg = true`) cho ảnh nhân vật cần tách khỏi nền cũ.
+  - Bỏ tích cho ảnh bối cảnh hoặc khung đầu (`start_frame` / `environment`).
+- Nếu thiếu file ảnh:
+  - Bấm **`🎨 Tạo ảnh bằng T2I`** (hoặc **`Tạo tất cả ảnh thiếu`**) để tạo mới từ `gen_prompt`.
+  - Bấm **`🖌 Tạo ảnh bằng Edit Image...`** để tạo biến thể từ ảnh nhân vật có sẵn (ví dụ giữ nguyên khuôn mặt `<Picture 1>` và đổi sang trang phục mới).
+  - Bấm **`🎞 Lấy frame từ Video...`** để trích 1 khung hình từ video làm ảnh asset.
+
+### Bước 3 — Quản lý Cảnh & Render (Tab `3. Danh sách Cảnh & Render (Shots)`)
+- **Import / Sắp xếp cảnh**:
+  - Bấm **`+ Import JSON`** để dán đoạn JSON của 1 hoặc nhiều cảnh mới vào kịch bản.
+  - Dùng nút **`▲ Lên` / `▼ Xuống`** để đổi vị trí cảnh, **`✕ Xóa`** để xóa cảnh.
+- **Chỉnh ảnh tham chiếu `<Picture 1..N>` linh động**:
+  - Ngay dưới tiêu đề cảnh có dải thẻ `<Picture 1>`, `<Picture 2>`... Bạn có thể thêm từ Asset, chọn ảnh từ máy, trích frame từ video bất kỳ, thêm `@PREV_LAST_FRAME` (lấy frame cuối của cảnh trước), đổi thứ tự `◀ / ▶`, bật/tắt `BG` hoặc thay thế nhanh từng slot.
+- **Chế độ hành động / võ thuật & Video mẫu**:
+  - Chọn **`Chế độ cảnh`** riêng cho từng cảnh: `Mặc định`, `Thoại / Nhanh (6 bước)`, `🥋 Võ thuật`, `🥋 Võ thuật gắt`, `🗡 Vũ khí lạnh`, `🔫 Đấu súng`.
+  - Có thể gắn **`Video mẫu (<Video 1>)`** cho các cảnh cần tham chiếu chuyển động và tích dùng kèm âm thanh `<Audio 1>` nếu muốn.
+- **Chạy Render**:
+  - Bấm **`Kiểm tra kịch bản`** để rà soát lỗi thiếu file hoặc sai `<Picture N>`.
+  - Bấm **`▶ Chạy tất cả (Đa GPU)`** để phân chia tự động tất cả cảnh chưa xong cho các GPU đang sẵn sàng (hỗ trợ tự động Resume, bỏ qua cảnh đã render xong).
+  - Hoặc bấm **`▶ Render cảnh này`** / **`↻ Render lại (Seed mới)`** cho từng cảnh riêng lẻ.
+
+### Bước 4 — Cài đặt, Telegram Bot & Hậu kỳ (Tab `4. Cài đặt & Hậu kỳ`)
+- **Cấu hình Render**: Chọn Sampler (`pika_flex` 6 bước / `turbo` / `full` 20 bước), độ phân giải (`0.5`, `0.75`, `0.98` MP), `H3AutoColorBalance`, `Upscale 2x RealESRGAN`, `Realism LoRA` và bộ cấu hình mặc định cho **Combat LoRA**.
+- **Thông báo Telegram Bot**:
+  1. Dán **Bot Token** và tích chọn báo khi hoàn thành / báo khi có lỗi dừng.
+  2. Nhắn `/start` hoặc `hi` cho bot trên Telegram rồi bấm **`🔍 Tự dò Chat ID`** (hoặc dán thẳng Chat ID vào ô).
+  3. Bấm **`📨 Gửi tin nhắn thử`** để kiểm tra kết nối.
+- **Hậu kỳ**: Bấm **`📝 Xuất phụ đề .SRT`** hoặc **`🎞 Ghép video hoàn chỉnh (FFmpeg)`** (video kết quả lưu tại `outputs\<project_id>\`).
+
+---
+
+## 4. Cấu trúc kịch bản JSON chuẩn
+
+Tham khảo file mẫu: `kich-ban\gate_keeper_tap_3_canh_1-5_standard.json`
+
+```json
+{
+  "schema_version": "1.0",
+  "project": {
+    "id": "ten_du_an",
+    "title": "Tiêu đề phim",
+    "aspect_ratio": "9:16",
+    "style_prefix": "Phong cách chung của toàn bộ các cảnh..."
+  },
+  "assets": {
+    "CHAR_LEO": {
+      "type": "character",
+      "file": "CHAR_LEO.png",
+      "remove_bg": true,
+      "gen_prompt": "Prompt tạo ảnh nhân vật nếu thiếu..."
+    },
+    "ENV_ROOM": {
+      "type": "environment",
+      "file": "ENV_ROOM.png",
+      "remove_bg": false
+    }
+  },
+  "shots": [
+    {
+      "id": "SHOT_01",
+      "title": "Tên cảnh 1",
+      "duration": 8,
+      "workflow": "ref2va",
+      "action_preset": "default",
+      "refs": ["ENV_ROOM", "CHAR_LEO"],
+      "prompt": {
+        "subjects": "Subject 1: <Picture 2>...",
+        "summary": "Tóm tắt cảnh...",
+        "retention": "Mục tiêu thị giác...",
+        "detail": "Mô tả chi tiết hành động và chuyển động máy quay...",
+        "sound": "Thoại nhân vật và âm thanh nền..."
+      }
+    }
+  ]
+}
+```
+
+> **Lưu ý về thứ tự `<Picture N>`**: Phần mềm ánh xạ chính xác phần tử thứ `N` trong mảng `refs` thành `<Picture N>` trong ComfyUI (`refs[0]` → `<Picture 1>`, `refs[1]` → `<Picture 2>`, ...).
+
+---
+
+## 5. Khởi chạy ComfyUI thủ công (CLI Scripts)
+
+Nếu chỉ muốn mở giao diện web ComfyUI trực tiếp trên trình duyệt mà không dùng app Desktop:
+- **`Start-ComfyH3.bat`**: Mở phiên Colab GPU, khởi chạy ComfyUI + 8 workflow Pro và mở tunnel.
+- **`Download-Outputs.bat`**: Kéo toàn bộ video/ảnh đã tạo từ Colab về thư mục `outputs\`.
+- **`Stop-ComfyH3.bat`**: Tải kết quả về và tắt GPU Colab.
+
+---
+
+## 6. Cấu trúc thư mục
+
+```text
+ComfyColab/
+├── h3_director/            # Mã nguồn ứng dụng Windows Desktop (Tkinter)
+│   ├── app.py              # Giao diện chính 4 Tab
+│   ├── colab_manager.py    # Quản lý đa Profile Colab, OAuth, retry 10s, SSH/CF tunnel
+│   ├── worker_pool.py      # Điều phối đa GPU song song theo hàng đợi thực tế
+│   ├── comfy_client.py     # Giao tiếp HTTP/WebSocket ComfyUI, cache upload ảnh/video
+│   ├── workflow_builder.py # Dựng workflow API MiniMax H3 (Video/T2I/Edit/Combat LoRA)
+│   ├── telegram_notifier.py# Gửi thông báo hoàn thành & lỗi qua Telegram Bot
+│   ├── video_frames.py     # Đọc & trích khung hình video bằng OpenCV
+│   ├── postprocess.py      # Xuất phụ đề SRT & ghép video FFmpeg
+│   └── schema.py           # Đọc, chuẩn hóa, import & kiểm tra kịch bản JSON
+├── colab/                  # Script bootstrap cài đặt ComfyUI, node & LoRA trên Colab
+├── scripts/                # PowerShell & Python OAuth helper cho CLI launcher
+├── kich-ban/               # Kịch bản JSON mẫu
+├── assets/                 # Thư mục mặc định chứa ảnh tham chiếu nhân vật/bối cảnh
+├── outputs/                # Video đầu ra, state.json, file .srt (tự bỏ qua khi push Git)
+└── .cache/                 # Dữ liệu đăng nhập OAuth, profiles, telegram_config (không commit Git)
+```
