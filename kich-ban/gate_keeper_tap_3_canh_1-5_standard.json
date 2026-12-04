@@ -1,0 +1,196 @@
+{
+  "schema_version": "1.0",
+  "project": {
+    "id": "gatekeeper_ep03_act1",
+    "title": "Hợp Đồng Của Kẻ Gác Cổng - Tập 3: Hầm Mộ Cát Đen (Act 1)",
+    "aspect_ratio": "9:16",
+    "style": "Cinematic Realistic live-action sci-fi thriller, 35mm/28mm anamorphic film grain, no characters looking at camera lens",
+    "non_diegetic_music": "None. Strictly diegetic dialogue and sound effects only; no background music."
+  },
+  "assets": {
+    "IMG_EP3_START_FRAME": {
+      "type": "start_frame",
+      "file": "ENV_ANCIENT_TOMB.png",
+      "remove_bg": false
+    },
+    "CHAR_LEO_1920S": {
+      "type": "character",
+      "file": "CHAR_LEO_1920S.png",
+      "remove_bg": true,
+      "gen_prompt": "Vertical 9:16 portrait, medium shot of a charismatic 23-year-old East Asian man with slicked-back dark hair, sharp intelligent eyes, wearing a sharp 1920s tailored charcoal waistcoat over a white dress shirt with rolled sleeves, intricate glowing golden circuit-like rune tattoos pulsing along his right forearm, cinematic photorealistic, 35mm lens."
+    },
+    "CHAR_ELENA_1920S": {
+      "type": "character",
+      "file": "CHAR_ELENA_1920S.png",
+      "remove_bg": true,
+      "gen_prompt": "Vertical 9:16 portrait, medium shot of a striking 24-year-old woman with long wavy dark brown hair, sharp gaze, thin fresh bleeding cut on her lower left cheek, wearing a glamorous crimson velvet 1920s evening gown, gripping a sleek silver dagger, cinematic 35mm film still, photorealistic."
+    },
+    "CHAR_MARCUS_1920S": {
+      "type": "character",
+      "file": "CHAR_MARCUS_1920S.png",
+      "remove_bg": true,
+      "gen_prompt": "Vertical 9:16 portrait, medium shot of a 23-year-old man with curly dark hair and round vintage glasses, wearing a slightly loose dark 1920s pinstripe suit, cinematic photorealistic, 35mm lens."
+    },
+    "CHAR_CHLOE_REAL": {
+      "type": "character",
+      "file": "CHAR_CHLOE_REAL.png",
+      "remove_bg": true,
+      "gen_prompt": "Vertical 9:16 portrait, medium shot of a stylish 22-year-old woman with short bob black hair and subtle cyan highlights, wearing oversized dark streetwear jacket and thin-rimmed glasses reflecting glowing holographic code, sitting in front of multiple glowing monitors, moody cyberpunk-lite lighting, cinematic photorealistic."
+    },
+    "ENV_APARTMENT": {
+      "type": "environment",
+      "file": "ENV_APARTMENT.png",
+      "remove_bg": false,
+      "gen_prompt": "Vertical 9:16 interior shot of a cramped, messy modern apartment at night, heavy rain streaking down a tall window with distant city neon lights, four sleek futuristic matte-black VR headsets connected by tangled glowing cables to a central custom server rig, cool teal and dark blue shadows, lived-in gritty sci-fi realism, 24mm lens."
+    },
+    "ENV_TOMB_CORRIDOR": {
+      "type": "environment",
+      "file": "ENV_TOMB_CORRIDOR.png",
+      "remove_bg": false,
+      "gen_prompt": "Vertical 9:16 moody architectural interior shot inside a colossal ancient Egyptian black-sandstone tomb corridor, towering weathered stone pillars covered in subtle ancient hieroglyphs faintly etched with dormant golden digital circuitry lines, dark black sand drifting across the cracked stone floor, oppressive pitch-dark shadows pierced by faint golden rim light, eerie sci-fi adventure atmosphere, 24mm lens, photorealistic, ultra-detailed."
+    }
+  },
+  "shots": [
+    {
+      "id": "EP3_SHOT_01",
+      "title": "Hạ Cánh & Mất Liên Lạc Trước Cổng Hầm Mộ",
+      "duration": 9,
+      "workflow": "ref2va",
+      "refs": [
+        "IMG_EP3_START_FRAME",
+        "CHAR_LEO_1920S",
+        "CHAR_ELENA_1920S",
+        "CHAR_MARCUS_1920S"
+      ],
+      "prompt": {
+        "subjects": "<Subject 1> is the exact starting composition, environment, and lighting in <Picture 1>. Reference role: starting frame and environment anchor. Features to follow exactly: dark wind-swept desert dunes under a brooding dark teal-grey sky, swirling sandstorm haze, colossal weathered sandstone obelisks flanking a monolithic dark stone rectangular doorway, with a massive cracked ancient stone head/mask pulsing with glowing golden circuitry veins hovering eerily in mid-air above the gate.\n<Subject 2> is Leo on the left of <Picture 1> (identity reinforced by <Picture 2>). Reference role: facial identity and wardrobe anchor. Features to follow exactly: 23-year-old East Asian man with slicked-back dark hair, white dress shirt with rolled-up sleeves, black waistcoat, intricate glowing golden circuit-like rune tattoos glowing brightly along his right forearm.\n<Subject 3> is Elena in the center of <Picture 1> (identity reinforced by <Picture 3>). Reference role: facial identity and wardrobe anchor. Features to follow exactly: 24-year-old woman with windblown wavy dark brown hair, crimson velvet 1920s evening gown, thin bleeding cut on her lower left cheek, gripping her silver dagger in her right hand.\n<Subject 4> is Marcus on the right of <Picture 1> (identity reinforced by <Picture 4>). Reference role: facial identity and wardrobe anchor. Features to follow exactly: 23-year-old man with curly dark hair, round vintage glasses, dark 1920s pinstripe suit.",
+        "summary": "[reference generation] A nine-second vertical 9:16 seamless continuation directly from <Picture 1> amidst the howling desert sandstorm of <Subject 1>: <Subject 4> frantically taps his ear trying to reach Chloe before realizing comms are dead; <Subject 3> turns her startled gaze upward toward the hovering cracked stone head glowing with golden veins above the tomb archway and warns <Subject 2>, whose glowing golden forearm runes flare brighter as he looks up at the ominous monument.",
+        "retention": "<Subject 1> (appears throughout [Shot 1]): fully_preserved - exact desert dunes, swirling dust mist, weathered sandstone obelisks, monolithic dark stone gate, and floating cracked stone head with glowing golden veins from <Picture 1>.\n<Subject 2>, <Subject 3>, <Subject 4> (appear throughout [Shot 1]): fully_preserved from <Picture 1> with facial details anchored by <Picture 2>, <Picture 3>, <Picture 4>; none of the characters ever look at the camera lens.",
+        "detail": "Vertical 9:16 atmospheric sci-fi mystery cinematography, 28mm lens, brooding dark teal overcast twilight contrasted with warm amber-gold glow from both <Subject 2>'s forearm runes and the hovering stone mask's golden fractures. Subtle tense handheld sway that slowly tilts slightly upward to emphasize the towering monument behind them, no cuts. No character ever looks at the camera lens.\n\n[Shot 1] Opens directly on the exact frame of <Picture 1> as swirling sand and wind whip across their 1920s clothes and hair. From zero to four seconds, <Subject 4> on the right presses two fingers tightly against his ear, leaning toward <Subject 2> and <Subject 3> while shouting desperately into dead comms with crisp, natural lip-sync before dropping his hand in sheer panic.\n\nFrom four to seven seconds, <Subject 3> in the center tightens her grip on her silver dagger, her windblown hair brushing past the fresh bleeding cut on her left cheek. She turns her head slowly upward over her shoulder toward the massive floating cracked stone head hovering above the stone archway of <Subject 1>, then glances urgently at <Subject 2> as she speaks in hushed dread with clear lip-sync.\n\nFrom seven to nine seconds, <Subject 2> turns his face upward toward the hovering stone head; simultaneously, the glowing golden circuit tattoos on his right forearm pulse intensely brighter in eerie harmonic sync with the glowing golden cracks spreading across the hovering stone face above the gate.",
+        "sound": "Continuous howling desert wind and fine sand pelting fabric. Faint dead-air radio static clicks at 0.3 seconds. From 0.5s to 3.8s, <Subject 4> speaks in a panicked, breathless young male voice against the wind: \"Chloe? Chloe, come in! ...Nothing. Total dead air!\" From 4.4s to 8.6s, over a low, ominous ancient harmonic hum vibrating from the floating stone head, <Subject 3> speaks in a tense, chilling young female voice: \"Leo, look at that stone face... those golden cracks. This server belongs to him too.\""
+      },
+      "subs": [
+        {
+          "from": 0.5,
+          "to": 3.8,
+          "vi": "Chloe? Chloe, nghe thấy không! ...Im re rồi. Mất sóng hoàn toàn!"
+        },
+        {
+          "from": 4.4,
+          "to": 8.6,
+          "vi": "Leo, nhìn khuôn mặt đá kia đi... những vết nứt vàng đó. Máy chủ này cũng thuộc về hắn."
+        }
+      ]
+    },
+    {
+      "id": "EP3_SHOT_02",
+      "title": "Cộng Hưởng Dấu Ấn & Cánh Cổng Đá Thức Tỉnh",
+      "duration": 9,
+      "workflow": "ref2va",
+      "refs": [
+        "IMG_EP3_START_FRAME",
+        "CHAR_LEO_1920S"
+      ],
+      "prompt": {
+        "subjects": "<Subject 1> is the colossal ancient desert tomb monument in <Picture 1>. Reference role: environment, stone archway, and floating head anchor. Features to follow exactly: weathered sandstone obelisks, monolithic dark grey rectangular stone gate, and the massive floating cracked stone head hovering above it under dark teal storm clouds and swirling desert sand.\n<Subject 2> is Leo from <Picture 1> and <Picture 2>. Reference role: facial identity and wardrobe anchor. Features to follow exactly: 23-year-old East Asian man with wind-tousled slicked-back dark hair, white dress shirt with rolled-up sleeves, black waistcoat, blazing golden circuit-like rune tattoos pulsing intensely across his right forearm. Discard any casino background from <Picture 2>.",
+        "summary": "[reference generation] A nine-second vertical 9:16 epic sci-fi mystery shot at the foot of <Subject 1>: <Subject 2> steps forward raising his blazing golden-runed forearm as a thin shimmering filament of golden digital light arcs upward to the hovering cracked stone head; the stone head's eyes ignite blindingly gold, shaking the dunes as glowing golden geometric hieroglyphs trace down the dark stone archway, prompting <Subject 2> to whisper in awe that his arm is unlocking the tomb.",
+        "retention": "<Subject 1> (appears throughout [Shot 1]): fully_preserved - exact sandstone obelisks, monolithic rectangular stone gate, and floating cracked stone head from <Picture 1>, with golden light surging intensely through its eyes and down the archway frame after 3 seconds.\n<Subject 2> (appears throughout [Shot 1]): identity_and_wardrobe_only - exact face, rolled white shirt, black waistcoat, and blazing golden forearm runes matching <Picture 1> and <Picture 2>; never looks at the camera lens.",
+        "detail": "Vertical 9:16 grand sci-fi adventure cinematography, 24mm low-angle wide-medium lens looking past <Subject 2> up toward the towering monument of <Subject 1>, dramatic golden energy glow illuminating drifting sand against dark teal storm shadows. Smooth cinematic crane-push forward with slight ground-tremor camera shake at 3.5 seconds, no cuts.\n\n[Shot 1] Low-angle three-quarter shot from slightly behind and beside <Subject 2> facing the monumental tomb gate of <Subject 1>. From zero to three seconds, <Subject 2> takes two steady steps forward up the sandy slope, raising his right forearm instinctively as the golden circuit runes under his skin flare blindingly bright. A slender, crackling strand of golden digital energy arcs seamlessly upward from his forearm straight into the hovering cracked stone head.\n\nFrom three to six seconds, the hovering stone head's dark eye sockets ignite with piercing golden light and the ground trembles visibly, shaking loose streams of dark sand down the tall obelisks. Luminous golden geometric hieroglyphs race rapidly down the outer edges of the monolithic dark stone doorway, dissolving an invisible shimmer across the black entrance.\n\nFrom six to nine seconds, the camera glides smoothly around to a tight side-front profile of <Subject 2> staring up at the glowing doorway in stunned realization (never looking at the camera), golden light reflecting sharply in his dark eyes as he speaks with crisp, natural lip-sync.",
+        "sound": "Howling desert wind and swirling sand. At 1.5 seconds, a rising crystalline sci-fi energy hum arcs upward from <Subject 2>'s arm. At 3.2 seconds, a deep, bone-rattling rumble of shifting ancient stone echoes across the dunes accompanied by a resonant electronic unlock chime rippling down the stone archway. From 5.2s to 8.8s, <Subject 2> speaks in a focused, awe-struck young male voice: \"Wait... my arm isn't fighting it. It's unlocking the gate.\""
+      },
+      "subs": [
+        {
+          "from": 5.2,
+          "to": 8.8,
+          "vi": "Khoan đã... cánh tay tôi không chống lại nó. Nó đang mở khóa cánh cổng."
+        }
+      ]
+    },
+    {
+      "id": "EP3_SHOT_03",
+      "title": "Thế Giới Thực: Chloe Phát Hiện Máy Chủ Cấm & Đội Truy Sát",
+      "duration": 9,
+      "workflow": "ref2va",
+      "refs": [
+        "CHAR_CHLOE_REAL",
+        "ENV_APARTMENT"
+      ],
+      "prompt": {
+        "subjects": "<Subject 1> is Chloe in <Picture 1>. Reference role: facial identity and wardrobe anchor ONLY. Features to follow exactly: 22-year-old woman with short black bob hair and subtle cyan highlights, oversized dark streetwear jacket, thin-rimmed glasses, wearing her sleek headset mic. Do NOT carry over any calm expression or direct front-facing camera gaze from <Picture 1>.\n<Subject 2> is the cramped rainy tech apartment workstation in <Picture 2>. Reference role: environment and lighting anchor. Features to follow exactly: dark cluttered hideout at night, heavy rain streaking down the neon-lit window, tangled glowing VR cables, and multi-monitor hacker desk displaying a dark digital server map switching from amber-gold tracking pings to flashing crimson warning alerts reading 'OLYMPOS ENFORCERS - DEPLOYING'.",
+        "summary": "[reference generation] A nine-second vertical 9:16 tense cyberpunk-thriller shot inside <Subject 2>: typing frantically at her glowing workstation, <Subject 1> tracks three amber-gold signals landing inside an archived tomb server before flashing red corporate hunter warnings abruptly hijack her screen, draining the color from her face as she voices her horror.",
+        "retention": "<Subject 1> (appears throughout [Shot 1]): identity_and_wardrobe_only - short black bob with cyan highlights, thin-rimmed glasses, dark streetwear jacket from <Picture 1>; eyes locked strictly on the glowing monitors (never looking at the camera).\n<Subject 2> (appears throughout [Shot 1]): attribute_transfer - exact cluttered rainy apartment and multi-monitor rig of <Picture 2>, lit by cool cyan and amber screen glow abruptly overtaken by harsh strobing red alert light at 4.5 seconds.",
+        "detail": "Vertical 9:16 gritty cyberpunk-thriller cinematography, 35mm lens, cool cyan and amber monitor reflections across <Subject 1>'s glasses suddenly overtaken by pulsing crimson warning light at the midpoint. Urgent handheld push-in toward <Subject 1>'s face and glasses reflection, no cuts. <Subject 1> never looks at the camera lens.\n\n[Shot 1] Angled medium-close shot beside the glowing monitors inside <Subject 2>. From zero to four seconds, leaning forward tensely, <Subject 1> types rapidly across her mechanical keyboard as an amber-gold holographic wire-map on her center screen locks onto three faint dots inside a quarantined sector labeled 'SERVER_04: BLACK SAND TOMB [ARCHIVED]'. Speaking rapidly to herself with crisp lip-sync, she exhales a brief flicker of relief.\n\nAt four and a half seconds, the monitors flash violently crimson red: multiple sharp red hunter icons converge rapidly onto the golden dots under a blaring banner reading 'OLYMPOS ENFORCERS — DEPLOYING'.\n\nFrom five to nine seconds, <Subject 1>'s hands freeze over the keyboard, her eyes widening in terror behind her thin-rimmed glasses reflecting the strobing red warnings as she shouts her realization with sharp, breathless lip-sync.",
+        "sound": "Heavy rain lashing the apartment window, humming server fans, and frantic mechanical keyboard clatter. From 1.2s to 4.1s, <Subject 1> speaks in a tense, focused young female voice: \"They made it to an archived tomb server...\" At 4.3 seconds, three harsh, piercing corporate radar-lock alarm pings blare from the speakers. From 4.6s to 8.6s, <Subject 1> speaks in a panicked, horrified young female voice: \"...wait—no! Olympos hunter squads just locked onto their jump signature!\""
+      },
+      "subs": [
+        {
+          "from": 1.2,
+          "to": 8.6,
+          "vi": "Họ nhảy sang máy chủ hầm mộ bị lưu trữ rồi... khoan—không! Đội truy sát của Olympos vừa khóa trúng tọa độ nhảy của họ!"
+        }
+      ]
+    },
+    {
+      "id": "EP3_SHOT_04",
+      "title": "Báo Động Bão Cát Đen & Đội Truy Sát Xuất Hiện",
+      "duration": 8,
+      "workflow": "ref2va",
+      "refs": [
+        "IMG_EP3_START_FRAME",
+        "CHAR_LEO_1920S",
+        "CHAR_ELENA_1920S",
+        "CHAR_MARCUS_1920S"
+      ],
+      "prompt": {
+        "subjects": "<Subject 1> is the dark wind-swept desert sandstorm environment around the ancient tomb in <Picture 1>. Reference role: environment, atmosphere, and lighting anchor. Features to follow exactly: dark rolling desert dunes engulfed in thick blowing sand under brooding dark teal storm clouds, now pierced from the distant dune ridge by sharp crimson tactical laser beams and four ominous matte-black futuristic armored silhouettes (Olympos Enforcers) materializing through flickering red digital static.\n<Subject 2> is Leo from <Picture 1> and <Picture 2>. Reference role: facial identity and wardrobe anchor ONLY. Features to follow exactly: 23-year-old East Asian man, wind-tousled dark hair, dusty white rolled-sleeve dress shirt, black waistcoat, glowing golden circuit runes on his right forearm.\n<Subject 3> is Elena from <Picture 1> and <Picture 3>. Reference role: facial identity and wardrobe anchor ONLY. Features to follow exactly: 24-year-old woman, windblown wavy dark brown hair, dusty crimson velvet 1920s evening gown, thin bleeding cut on her lower left cheek, gripping her silver dagger.\n<Subject 4> is Marcus from <Picture 1> and <Picture 4>. Reference role: facial identity and wardrobe anchor ONLY. Features to follow exactly: 23-year-old man, curly dark hair, round vintage glasses, dusty dark 1920s pinstripe suit.",
+        "summary": "[reference generation] An eight-second vertical 9:16 urgent action-thriller shot on the dark desert dunes of <Subject 1>: sharp crimson tactical laser sights slice through the howling sandstorm from dark armored Olympos Enforcers materializing on the distant ridge; <Subject 4> whips around shouting in panic as a red beam grazes past his shoulder, and <Subject 3> immediately grabs <Subject 2> and yells for everyone to bolt into the open tomb gate.",
+        "retention": "<Subject 1> (appears throughout [Shot 1]): attribute_transfer - exact dark desert sandstorm and brooding teal storm lighting of <Picture 1>, adding distant red glitch portals, four shadowy armored Olympos Enforcers on the dune crest, and bright crimson laser beams slicing through the airborne dust.\n<Subject 2>, <Subject 3>, <Subject 4> (appear throughout [Shot 1]): identity_and_wardrobe_only - exact dusty 1920s outfits, faces, <Subject 2>'s glowing forearm runes, and <Subject 3>'s bleeding left cheek cut from <Picture 1>-<Picture 4>; none of them ever look at the camera lens.",
+        "detail": "Vertical 9:16 high-stakes sci-fi survival cinematography, 28mm lens, oppressive dark sandstorm haze sliced dramatically by razor-sharp glowing crimson laser beams and brief red glitch flashes. Frantic handheld whip-pan reacting to the threat, no cuts. No character ever looks at the camera lens.\n\n[Shot 1] Dynamic medium-wide three-shot on the dark windswept dunes of <Subject 1> facing away from the tomb toward the distant sand ridge. From zero to two seconds, howling dark sand thickens abruptly as four sleek matte-black futuristic armored figures (Olympos Enforcers) materialize in jagged flashes of red digital static along the high dune ridge in the background; thin, razor-bright crimson laser sights snap on and sweep rapidly through the swirling dust straight toward the trio.\n\nFrom two to five and a half seconds, a crimson laser dot flashes right past <Subject 4>'s pinstripe shoulder. <Subject 4> flinches violently, ducking low and whipping his head toward <Subject 2> and <Subject 3> as he shouts in sheer panic with clear, breathless lip-sync.\n\nFrom five and a half to eight seconds, <Subject 3> (bleeding cheek catching the red glare, silver dagger raised) immediately grabs <Subject 2>'s waistcoat sleeve to spin him around, shouting fiercely with sharp lip-sync as she points straight toward the glowing open tomb doorway off-screen, launching all three into a desperate full sprint.",
+        "sound": "Violent howling desert wind. At 0.8 seconds, sharp digital teleportation crackles echo from the distant ridge followed by crisp sci-fi weapon-charge whines and electronic laser-lock beeps. From 2.0s to 5.4s, <Subject 4> shouts in a terrified young male voice over the wind: \"Red lasers! Behind us—those aren't NPCs, that's Olympos security!\" From 5.6s to 7.6s, <Subject 3> shouts fiercely in a commanding young female voice: \"Into the tomb! Now!\" followed by heavy scrambling footsteps in loose sand."
+      },
+      "subs": [
+        {
+          "from": 2,
+          "to": 5.4,
+          "vi": "Tia laser đỏ! Phía sau kìa—không phải NPC đâu, là đội an ninh Olympos đấy!"
+        },
+        {
+          "from": 5.6,
+          "to": 7.6,
+          "vi": "Vào trong hầm mộ! Ngay bây giờ!"
+        }
+      ]
+    },
+    {
+      "id": "EP3_SHOT_05",
+      "title": "Lao Vào Hầm Mộ Cát Đen & Cửa Đá Sập Khóa",
+      "duration": 9,
+      "workflow": "ref2va",
+      "refs": [
+        "ENV_TOMB_CORRIDOR",
+        "CHAR_LEO_1920S",
+        "CHAR_ELENA_1920S",
+        "CHAR_MARCUS_1920S"
+      ],
+      "prompt": {
+        "subjects": "<Subject 1> is the colossal ancient black-sandstone tomb corridor in <Picture 1>. Reference role: interior environment, architecture, and lighting anchor. Features to follow exactly: towering weathered dark stone pillars covered in subtle hieroglyphs faintly glowing with dormant golden circuitry lines, dark black sand scattered across cracked stone floor, massive stone threshold entrance behind them with a colossal heavy stone slab door slamming down to seal out the outside storm.\n<Subject 2> is Leo in <Picture 2>. Reference role: facial identity and wardrobe anchor ONLY. Features to follow exactly: 23-year-old East Asian man with wind-tousled slicked-back dark hair, dusty white rolled-sleeve shirt, black waistcoat, blazing golden circuit runes on his right forearm casting warm amber light onto the dark stone walls. Discard any casino background of <Picture 2>.\n<Subject 3> is Elena in <Picture 3>. Reference role: facial identity and wardrobe anchor ONLY. Features to follow exactly: 24-year-old woman with wavy dark brown hair, dusty crimson velvet 1920s evening gown, thin bleeding cut on her lower left cheek, gripping her silver dagger. Discard any casino background of <Picture 3>.\n<Subject 4> is Marcus in <Picture 4>. Reference role: facial identity and wardrobe anchor ONLY. Features to follow exactly: 23-year-old man with curly dark hair, round vintage glasses, dusty dark 1920s pinstripe suit. Discard any casino background of <Picture 4>.",
+        "summary": "[reference generation] A nine-second vertical 9:16 kinetic escape shot plunging into <Subject 1>: <Subject 2>, <Subject 3>, and <Subject 4> sprint desperately across the ancient stone threshold as a crimson energy bolt blasts sand right behind <Subject 4>'s heels; a colossal stone slab slams shut sealing out the raging storm, plunging them into eerie subterranean silence lit only by <Subject 2>'s glowing golden forearm as <Subject 4> pants out a darkly comic complaint.",
+        "retention": "<Subject 1> (appears throughout [Shot 1]): fully_preserved - colossal weathered sandstone corridor, faint golden circuit hieroglyphs, dark sand floor from <Picture 1>, transitioning from stormy backlit doorway (0s-4.5s) to sealed subterranean darkness lit solely by <Subject 2>'s golden forearm runes (4.5s-9s).\n<Subject 2>, <Subject 3>, <Subject 4> (appear throughout [Shot 1]): identity_and_wardrobe_only - exact dusty 1920s outfits, facial identities, <Subject 2>'s glowing forearm, and <Subject 3>'s bleeding left cheek cut from <Picture 2>-<Picture 4>; none of them ever look at the camera lens.",
+        "detail": "Vertical 9:16 high-tension sci-fi adventure cinematography, 28mm wide-medium lens, dramatic lighting shift from turbulent stormy twilight and bright red blaster sparks at the doorway into deep claustrophobic shadows illuminated warmly by <Subject 2>'s glowing golden forearm. Urgent handheld tracking backward ahead of the sprinting trio that jolts sharply when the stone slab slams shut, no cuts. No character ever looks at the camera lens.\n\n[Shot 1] Dynamic backward-tracking shot just inside the dark monumental entrance of <Subject 1>. From zero to three and a half seconds, <Subject 2>, <Subject 3>, and <Subject 4> burst at full sprint through the towering stone archway into the black-sandstone corridor, kicking up dark dust as <Subject 2> glances back shouting urgently with clear lip-sync. Right behind <Subject 4>'s heels, a blazing crimson energy bolt slams into the outer doorway frame, exploding in sparks and flying rock fragments.\n\nFrom three and a half to five seconds, <Subject 4> dives forward rolling onto the sandy stone floor as a colossal monolithic stone slab drops rapidly from above with a thunderous impact, slamming shut across the archway and instantly cutting off the howling storm and red light outside.\n\nFrom five to nine seconds, the camera settles in tense, dusty stillness inside <Subject 1>. Lit solely by the warm golden glow radiating from <Subject 2>'s forearm runes—which awaken faint golden circuit hieroglyphs along the nearby stone pillars—<Subject 3> helps <Subject 4> up while peering warily down the pitch-dark corridor ahead. Brushing black sand off his pinstripe jacket and adjusting his round glasses, <Subject 4> looks toward <Subject 2> and <Subject 3> (never at the camera) and delivers a breathless, sarcastic remark with crisp lip-sync.",
+        "sound": "Pounding footsteps on stone and howling storm wind rushing through the open doorway. From 1.0s to 2.8s, <Subject 2> shouts urgently in a determined young male voice: \"Keep running—don't stop!\" At 2.9 seconds, a sharp sci-fi crimson plasma bolt whizzes past and blasts stone with a loud crack. At 4.2 seconds, a massive, deafening rumble and thunderous heavy stone slab slam seals the tomb, abruptly muffling the outside storm into dead, echoing subterranean silence filled only with heavy panting and trickling sand. From 5.8s to 8.8s, <Subject 4> speaks in an exhausted, darkly humorous young male voice echoing slightly off the stone walls: \"Great! Trapped in an ancient tomb in tuxedos. Just my luck!\""
+      },
+      "subs": [
+        {
+          "from": 1,
+          "to": 2.8,
+          "vi": "Chạy tiếp đi—đừng dừng lại!"
+        },
+        {
+          "from": 5.8,
+          "to": 8.8,
+          "vi": "Tuyệt vời! Mắc kẹt trong hầm mộ cổ khi đang mặc đồ vest. Đúng là số tôi!"
+        }
+      ]
+    }
+  ]
+}

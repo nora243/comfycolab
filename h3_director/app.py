@@ -1,0 +1,4113 @@
+"""Tkinter Desktop GUI for MiniMax H3 video automation on ComfyUI (Colab / Local)."""
+
+from __future__ import annotations
+
+import datetime
+import json
+import os
+import pathlib
+import random
+import shutil
+import sys
+import threading
+import time
+import tkinter as tk
+import uuid
+import webbrowser
+from tkinter import filedialog, messagebox, scrolledtext, ttk
+from typing import Any, Callable
+
+from PIL import Image, ImageDraw, ImageTk
+
+if not __package__:
+    sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
+
+from h3_director.colab_manager import (
+    GPU_TIERS,
+    ColabProfileManager,
+    ConnectionProfile,
+    ProfileRuntime,
+)
+from h3_director.comfy_client import ComfyClient, ServerCapabilities
+from h3_director.postprocess import export_srt, extract_last_frame, merge_videos_ffmpeg
+from h3_director.telegram_notifier import TelegramNotifier
+from h3_director.schema import (
+    REQUIRED_PROMPT_KEYS,
+    compile_h3_prompt,
+    compute_resolution,
+    load_script,
+    make_unique_id,
+    parse_imported_shots,
+    resolve_asset_path,
+    save_script,
+    snap_h3_frames,
+    validate_project,
+)
+from h3_director.video_frames import VideoFrameReader
+from h3_director.workflow_builder import (
+    RenderSettings,
+    build_image_edit_workflow,
+    build_image_t2i_workflow,
+    build_shot_workflow,
+    resolve_shot_render_settings,
+)
+from h3_director.worker_pool import PoolJob, WorkerPool
+
+PROJECT_ROOT = pathlib.Path(__file__).resolve().parents[1]
+DEFAULT_SCRIPT = PROJECT_ROOT / "kich-ban" / "gate_keeper_tap_3_canh_1-5_standard.json"
+
+STATUS_LABELS = {
+    "pending": "Chờ render",
+    "running": "Đang render...",
+    "done": "Đã xong",
+    "error": "Lỗi",
+}
+
+SHOT_PRESET_CHOICES = (
+    ("default", "Mặc định (theo Tab 3)", "Mặc định"),
+    ("dialogue_fast", "Thoại / Nhanh (Pika Flex 6 bước)", "Nhanh 6b"),
+    ("combat", "🥋 Võ thuật (H3_COMBAT_V3 • 20 bước euler/beta)", "🥋 Võ thuật"),
+    ("combat_intense", "🥋 Võ thuật gắt (H3_COMBAT_V3 + prfight2)", "🥋 Võ gắt"),
+    ("weapon", "🗡 Vũ khí lạnh (Weapon Combat + BUNNY)", "🗡 Vũ khí"),
+    ("gunfu", "🔫 Đấu súng (GunFu + BUNNY)", "🔫 GunFu"),
+)
+SHOT_PRESET_LABEL_BY_KEY = {k: lbl for k, lbl, _ in SHOT_PRESET_CHOICES}
+SHOT_PRESET_KEY_BY_LABEL = {lbl: k for k, lbl, _ in SHOT_PRESET_CHOICES}
+SHOT_PRESET_BADGE_BY_KEY = {k: badge for k, _, badge in SHOT_PRESET_CHOICES}
+
+
+class H3DirectorApp:
+    """Main desktop application controller for MiniMax H3 batch automation."""
+
+    def __init__(self, root: tk.Tk, auto_load: bool = True) -> None:
+        self.root = root
+        self.root.title("MiniMax H3 Director - Tự động hóa ComfyUI")
+        self.root.geometry("1280x840")
+        self.root.minsize(1060, 700)
+
+        try:
+            style = ttk.Style(self.root)
+            if "clam" in style.theme_names():
+                style.theme_use("clam")
+        except Exception:
+            pass
+
+        self.assets_dir = PROJECT_ROOT / "assets"
+        self.outputs_dir = PROJECT_ROOT / "outputs"
+        self.assets_dir.mkdir(parents=True, exist_ok=True)
+        self.outputs_dir.mkdir(parents=True, exist_ok=True)
+
+        self.script_path: pathlib.Path | None = None
+        self.script_data: dict[str, Any] | None = None
+        self.render_state: dict[str, dict[str, Any]] = {}
+        self._state_lock = threading.RLock()
+
+        self.profile_mgr = ColabProfileManager(PROJECT_ROOT)
+        self.pool = WorkerPool(self.profile_mgr)
+        self.notifier = TelegramNotifier(PROJECT_ROOT)
+        self.selected_profile_id: str | None = None
+        self._last_synced_profile_id: str | None = None
+
+        self.cancel_event = threading.Event()
+        self.is_running = False
+        self._tk_images: list[ImageTk.PhotoImage] = []
+        self._asset_preview_img: ImageTk.PhotoImage | None = None
+        self.selected_asset_id: str | None = None
+        self.selected_shot_idx: int | None = None
+
+        # Tk Variables
+        self.var_script = tk.StringVar()
+        self.var_assets_dir = tk.StringVar(value=str(self.assets_dir))
+        self.var_outputs_dir = tk.StringVar(value=str(self.outputs_dir))
+        self.var_quick_profile = tk.StringVar()
+        self.var_quick_gpu = tk.StringVar(value="AUTO")
+        self.var_tab_gpu = tk.StringVar(value="AUTO")
+        self.var_pool_summary = tk.StringVar(value="⚪ Chưa có GPU kết nối")
+        self.var_progress_text = tk.StringVar(value="Sẵn sàng")
+
+        # Asset editor variables
+        self.var_asset_type = tk.StringVar(value="character")
+        self.var_asset_remove_bg = tk.BooleanVar(value=True)
+        self.var_asset_file = tk.StringVar()
+
+        # Shot editor variables
+        self.var_shot_duration = tk.StringVar(value="9")
+        self.var_shot_frames_info = tk.StringVar(value="= 226 frames (24fps)")
+        self.var_shot_workflow = tk.StringVar(value="ref2va")
+        self.var_shot_seed = tk.StringVar(value="")
+        self.var_shot_preset = tk.StringVar(value=SHOT_PRESET_LABEL_BY_KEY["default"])
+        self.var_shot_ref_video = tk.StringVar(value="Chưa gắn video mẫu (<Video 1>)")
+        self.var_shot_ref_video_audio = tk.BooleanVar(value=False)
+
+        # RenderSettings variables
+        self.var_sampler_mode = tk.StringVar(value="pika_flex")
+        self.var_megapixels = tk.StringVar(value="0.5")
+        self.var_ref_size = tk.StringVar(value="match")
+        self.var_auto_bg = tk.BooleanVar(value=True)
+        self.var_color_bal = tk.BooleanVar(value=True)
+        self.var_upscale_2x = tk.BooleanVar(value=False)
+        self.var_realism = tk.BooleanVar(value=False)
+        self.var_overwrite_done = tk.BooleanVar(value=False)
+        self.var_action_lora = tk.StringVar(value="Không dùng")
+        self.var_action_strength = tk.StringVar(value="0.85")
+        self.var_action_trigger = tk.StringVar(value="")
+        self.var_sampler_preset = tk.StringVar(value="auto")
+        self.var_custom_steps = tk.StringVar(value="20")
+
+        # Telegram Bot notification variables
+        self.var_tg_enabled = tk.BooleanVar(value=self.notifier.config.enabled)
+        self.var_tg_on_done = tk.BooleanVar(value=self.notifier.config.notify_on_done)
+        self.var_tg_on_error = tk.BooleanVar(value=self.notifier.config.notify_on_error)
+        self.var_tg_token = tk.StringVar(value=self.notifier.config.bot_token)
+        self.var_tg_chat_id = tk.StringVar(value=self.notifier.config.chat_id)
+        self.var_tg_show_token = tk.BooleanVar(value=False)
+        self.var_tg_status = tk.StringVar(value=self._format_telegram_status())
+
+        self._build_ui()
+        self.refresh_profiles_ui()
+
+        if auto_load and DEFAULT_SCRIPT.is_file():
+            self.load_script_file(DEFAULT_SCRIPT)
+
+        if auto_load and self.root.state() != "withdrawn":
+            self._on_quick_connect_all(silent=True)
+
+    # ------------------------------------------------------------------
+    # UI Construction
+    # ------------------------------------------------------------------
+    def _build_ui(self) -> None:
+        # Top control panel
+        top = ttk.Frame(self.root, padding=(10, 8))
+        top.pack(fill=tk.X)
+
+        row1 = ttk.Frame(top)
+        row1.pack(fill=tk.X, pady=(0, 6))
+
+        ttk.Label(row1, text="Kịch bản JSON:").pack(side=tk.LEFT)
+        ttk.Entry(row1, textvariable=self.var_script, width=42).pack(side=tk.LEFT, padx=(4, 4))
+        ttk.Button(row1, text="Mở JSON...", command=self._on_browse_script).pack(side=tk.LEFT, padx=2)
+        ttk.Button(row1, text="Lưu JSON", command=self._on_save_script).pack(side=tk.LEFT, padx=2)
+
+        ttk.Label(row1, text="  Assets:").pack(side=tk.LEFT, padx=(10, 0))
+        ttk.Entry(row1, textvariable=self.var_assets_dir, width=24).pack(side=tk.LEFT, padx=4)
+        ttk.Button(row1, text="Chọn...", command=self._on_browse_assets_dir).pack(side=tk.LEFT, padx=1)
+        ttk.Button(row1, text="Mở", command=lambda: self._open_path(self.assets_dir)).pack(side=tk.LEFT, padx=1)
+
+        ttk.Label(row1, text="  Outputs:").pack(side=tk.LEFT, padx=(10, 0))
+        ttk.Entry(row1, textvariable=self.var_outputs_dir, width=22).pack(side=tk.LEFT, padx=4)
+        ttk.Button(row1, text="Mở", command=lambda: self._open_path(self._project_output_dir())).pack(
+            side=tk.LEFT, padx=1
+        )
+
+        row2 = ttk.Frame(top)
+        row2.pack(fill=tk.X)
+
+        ttk.Label(row2, text="Profile:").pack(side=tk.LEFT)
+        self.cmb_quick_profile = ttk.Combobox(
+            row2, textvariable=self.var_quick_profile, state="readonly", width=24
+        )
+        self.cmb_quick_profile.pack(side=tk.LEFT, padx=4)
+        self.cmb_quick_profile.bind("<<ComboboxSelected>>", self._on_quick_profile_selected)
+
+        ttk.Label(row2, text="GPU:").pack(side=tk.LEFT)
+        ttk.Combobox(
+            row2, textvariable=self.var_quick_gpu, values=GPU_TIERS, state="readonly", width=7
+        ).pack(side=tk.LEFT, padx=3)
+        ttk.Button(row2, text="▶ Mở GPU", command=self._on_quick_start_gpu).pack(
+            side=tk.LEFT, padx=2
+        )
+        ttk.Button(
+            row2, text="🔗 Kết nối nhanh", command=lambda: self._on_quick_connect_all(silent=False)
+        ).pack(side=tk.LEFT, padx=2)
+        self.btn_quick_stop = ttk.Button(
+            row2, text="⏹ Tắt GPU", command=self._on_quick_stop_gpu
+        )
+        self.btn_quick_stop.pack(side=tk.LEFT, padx=2)
+        self.lbl_conn = ttk.Label(row2, textvariable=self.var_pool_summary, foreground="#4b5563")
+        self.lbl_conn.pack(side=tk.LEFT, padx=(8, 8))
+
+        self.btn_stop = ttk.Button(row2, text="■ Dừng", command=self._on_stop, state=tk.DISABLED)
+        self.btn_stop.pack(side=tk.RIGHT, padx=2)
+        self.btn_run_one = ttk.Button(
+            row2, text="▶ Chạy cảnh đang chọn", command=self._on_run_selected_shot
+        )
+        self.btn_run_one.pack(side=tk.RIGHT, padx=2)
+        self.btn_run_all = ttk.Button(
+            row2, text="▶ Chạy tất cả (Đa GPU)", command=self._on_run_all
+        )
+        self.btn_run_all.pack(side=tk.RIGHT, padx=2)
+        ttk.Button(row2, text="Kiểm tra kịch bản", command=self._on_validate).pack(
+            side=tk.RIGHT, padx=4
+        )
+
+        # Notebook (4 tabs)
+        self.notebook = ttk.Notebook(self.root)
+        self.notebook.pack(fill=tk.BOTH, expand=True, padx=10, pady=(0, 6))
+
+        self.tab_connections = ttk.Frame(self.notebook, padding=10)
+        self.tab_assets = ttk.Frame(self.notebook, padding=8)
+        self.tab_shots = ttk.Frame(self.notebook, padding=8)
+        self.tab_settings = ttk.Frame(self.notebook, padding=10)
+
+        self.notebook.add(self.tab_connections, text="1. Kết nối & GPU (Profiles)")
+        self.notebook.add(self.tab_assets, text="2. Ảnh tham chiếu (Assets)")
+        self.notebook.add(self.tab_shots, text="3. Danh sách Cảnh & Render (Shots)")
+        self.notebook.add(self.tab_settings, text="4. Cài đặt & Hậu kỳ")
+
+        self._build_connections_tab()
+        self._build_assets_tab()
+        self._build_shots_tab()
+        self._build_settings_tab()
+
+        # Progress + Log area
+        bottom = ttk.Frame(self.root, padding=(10, 0, 10, 10))
+        bottom.pack(fill=tk.X)
+
+        prog_row = ttk.Frame(bottom)
+        prog_row.pack(fill=tk.X, pady=(0, 4))
+        self.progress = ttk.Progressbar(prog_row, mode="determinate", maximum=100)
+        self.progress.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(0, 10))
+        ttk.Label(prog_row, textvariable=self.var_progress_text, width=42, anchor=tk.E).pack(
+            side=tk.RIGHT
+        )
+
+        self.log_box = scrolledtext.ScrolledText(
+            bottom,
+            height=7,
+            bg="#111827",
+            fg="#e5e7eb",
+            insertbackground="#e5e7eb",
+            font=("Consolas", 9),
+            state=tk.DISABLED,
+        )
+        self.log_box.pack(fill=tk.X)
+
+    def _build_connections_tab(self) -> None:
+        info_banner = ttk.Label(
+            self.tab_connections,
+            text=(
+                "Quản lý nhiều tài khoản Google Colab / máy ComfyUI cùng lúc. "
+                "Khi bấm 'Chạy tất cả (Đa GPU)', phần mềm sẽ tự phân chia các cảnh cho những GPU đang rảnh "
+                "(ưu tiên GPU mạnh hơn và kiểm tra hàng đợi thực tế /queue)."
+            ),
+            wraplength=1180,
+            foreground="#1f2937",
+        )
+        info_banner.pack(anchor=tk.W, pady=(0, 8))
+
+        tree_frame = ttk.Frame(self.tab_connections)
+        tree_frame.pack(fill=tk.BOTH, expand=True, pady=(0, 8))
+
+        cols = ("id", "name", "auth", "gpu_pref", "status", "gpu_real", "url", "task")
+        self.tree_profiles = ttk.Treeview(
+            tree_frame, columns=cols, show="headings", selectmode="browse"
+        )
+        self.tree_profiles.heading("id", text="ID")
+        self.tree_profiles.heading("name", text="Tên Profile")
+        self.tree_profiles.heading("auth", text="Loại / Xác thực")
+        self.tree_profiles.heading("gpu_pref", text="GPU ưu tiên")
+        self.tree_profiles.heading("status", text="Trạng thái")
+        self.tree_profiles.heading("gpu_real", text="GPU thực tế")
+        self.tree_profiles.heading("url", text="URL")
+        self.tree_profiles.heading("task", text="Tác vụ đang chạy")
+
+        self.tree_profiles.column("id", width=70)
+        self.tree_profiles.column("name", width=210)
+        self.tree_profiles.column("auth", width=135, anchor=tk.CENTER)
+        self.tree_profiles.column("gpu_pref", width=85, anchor=tk.CENTER)
+        self.tree_profiles.column("status", width=115, anchor=tk.CENTER)
+        self.tree_profiles.column("gpu_real", width=185)
+        self.tree_profiles.column("url", width=175)
+        self.tree_profiles.column("task", width=165)
+
+        ysb = ttk.Scrollbar(tree_frame, orient=tk.VERTICAL, command=self.tree_profiles.yview)
+        self.tree_profiles.configure(yscrollcommand=ysb.set)
+        self.tree_profiles.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        ysb.pack(side=tk.RIGHT, fill=tk.Y)
+        self.tree_profiles.bind("<<TreeviewSelect>>", self._on_select_profile)
+
+        crud_bar = ttk.LabelFrame(
+            self.tab_connections, text="Quản lý danh sách Profile", padding=8
+        )
+        crud_bar.pack(fill=tk.X, pady=(0, 8))
+        ttk.Button(
+            crud_bar, text="+ Tạo Profile mới...", command=self._on_open_create_profile_dialog
+        ).pack(side=tk.LEFT, padx=(0, 6))
+        ttk.Button(
+            crud_bar, text="✏ Sửa Profile...", command=self._on_open_edit_profile_dialog
+        ).pack(side=tk.LEFT, padx=(0, 6))
+        ttk.Button(
+            crud_bar, text="🔑 Đăng nhập Google", command=self._on_open_oauth_dialog
+        ).pack(side=tk.LEFT, padx=(0, 6))
+        ttk.Button(
+            crud_bar, text="✕ Xóa Profile", command=self._on_delete_selected_profile
+        ).pack(side=tk.LEFT)
+
+        conn_bar = ttk.LabelFrame(
+            self.tab_connections, text="Điều khiển phiên GPU & Kết nối", padding=8
+        )
+        conn_bar.pack(fill=tk.X)
+        ttk.Label(conn_bar, text="Chọn GPU khi mở:").pack(side=tk.LEFT)
+        ttk.Combobox(
+            conn_bar, textvariable=self.var_tab_gpu, values=GPU_TIERS, state="readonly", width=9
+        ).pack(side=tk.LEFT, padx=(4, 10))
+        ttk.Button(
+            conn_bar,
+            text="▶ Khởi động & Kết nối GPU",
+            command=self._on_start_selected_profile,
+        ).pack(side=tk.LEFT, padx=(0, 6))
+        self.btn_cancel_gpu = ttk.Button(
+            conn_bar,
+            text="✖ Hủy chờ GPU",
+            command=self._on_cancel_selected_profile_connect,
+            state=tk.DISABLED,
+        )
+        self.btn_cancel_gpu.pack(side=tk.LEFT, padx=(0, 6))
+        ttk.Button(
+            conn_bar,
+            text="🔗 Quét & Kết nối nhanh tất cả",
+            command=lambda: self._on_quick_connect_all(silent=False),
+        ).pack(side=tk.LEFT, padx=(0, 6))
+        ttk.Button(
+            conn_bar,
+            text="⏹ Ngắt & TẮT GPU Colab",
+            command=lambda: self._on_disconnect_selected_profile(stop_gpu=True),
+        ).pack(side=tk.LEFT, padx=(0, 6))
+        ttk.Button(
+            conn_bar,
+            text="🔌 Ngắt kết nối (giữ GPU)",
+            command=lambda: self._on_disconnect_selected_profile(stop_gpu=False),
+        ).pack(side=tk.LEFT, padx=(0, 6))
+        ttk.Button(
+            conn_bar,
+            text="🌐 Mở ComfyUI web",
+            command=self._on_open_profile_web,
+        ).pack(side=tk.RIGHT)
+
+    def _build_assets_tab(self) -> None:
+        paned = ttk.PanedWindow(self.tab_assets, orient=tk.HORIZONTAL)
+        paned.pack(fill=tk.BOTH, expand=True)
+
+        left = ttk.Frame(paned)
+        paned.add(left, weight=3)
+
+        cols = ("id", "type", "file", "bg", "status")
+        self.tree_assets = ttk.Treeview(left, columns=cols, show="headings", selectmode="browse")
+        self.tree_assets.heading("id", text="Asset ID")
+        self.tree_assets.heading("type", text="Loại")
+        self.tree_assets.heading("file", text="Tên file")
+        self.tree_assets.heading("bg", text="Tách nền")
+        self.tree_assets.heading("status", text="Trạng thái")
+
+        self.tree_assets.column("id", width=165)
+        self.tree_assets.column("type", width=95)
+        self.tree_assets.column("file", width=180)
+        self.tree_assets.column("bg", width=85, anchor=tk.CENTER)
+        self.tree_assets.column("status", width=105, anchor=tk.CENTER)
+
+        ysb = ttk.Scrollbar(left, orient=tk.VERTICAL, command=self.tree_assets.yview)
+        self.tree_assets.configure(yscrollcommand=ysb.set)
+        self.tree_assets.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        ysb.pack(side=tk.RIGHT, fill=tk.Y)
+        self.tree_assets.bind("<<TreeviewSelect>>", self._on_select_asset)
+
+        right = ttk.Frame(paned, padding=(10, 0, 0, 0))
+        paned.add(right, weight=2)
+
+        top_right = ttk.Frame(right)
+        top_right.pack(fill=tk.X, pady=(0, 8))
+
+        self.lbl_asset_preview = tk.Label(
+            top_right,
+            text="Chọn 1 asset\nđể xem trước",
+            width=26,
+            height=15,
+            bg="#1f2937",
+            fg="#9ca3af",
+            relief=tk.SUNKEN,
+        )
+        self.lbl_asset_preview.pack(side=tk.LEFT, padx=(0, 12))
+
+        form = ttk.Frame(top_right)
+        form.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+
+        ttk.Label(form, text="Loại tài sản:").pack(anchor=tk.W)
+        ttk.Combobox(
+            form,
+            textvariable=self.var_asset_type,
+            values=("start_frame", "environment", "character"),
+            state="readonly",
+            width=20,
+        ).pack(anchor=tk.W, pady=(2, 8))
+
+        ttk.Checkbutton(
+            form,
+            text="Tách nền xám tự động (H3AutoNeutralBG)",
+            variable=self.var_asset_remove_bg,
+        ).pack(anchor=tk.W, pady=(0, 8))
+
+        ttk.Label(form, text="Tên/đường dẫn file:").pack(anchor=tk.W)
+        ttk.Entry(form, textvariable=self.var_asset_file, width=32).pack(
+            fill=tk.X, pady=(2, 6)
+        )
+
+        fbtn = ttk.Frame(form)
+        fbtn.pack(fill=tk.X, pady=(0, 8))
+        ttk.Button(fbtn, text="Chọn file ảnh...", command=self._on_pick_asset_file).pack(
+            side=tk.LEFT, padx=(0, 4)
+        )
+        ttk.Button(
+            fbtn, text="🎞 Lấy từ Video...", command=self._on_pick_asset_from_video
+        ).pack(side=tk.LEFT, padx=(0, 4))
+        ttk.Button(fbtn, text="Lưu sửa Asset", command=self._on_save_asset_edit).pack(side=tk.LEFT)
+
+        ttk.Label(right, text="Prompt tạo ảnh mới (gen_prompt - dùng khi thiếu ảnh):").pack(
+            anchor=tk.W
+        )
+        self.txt_asset_gen_prompt = scrolledtext.ScrolledText(
+            right, height=8, wrap=tk.WORD, font=("Segoe UI", 9)
+        )
+        self.txt_asset_gen_prompt.pack(fill=tk.BOTH, expand=True, pady=(4, 8))
+
+        gbtn = ttk.Frame(right)
+        gbtn.pack(fill=tk.X)
+        ttk.Button(
+            gbtn,
+            text="✨ Tạo ảnh này (T2I)",
+            command=self._on_generate_selected_asset,
+        ).pack(side=tk.LEFT, padx=(0, 6))
+        ttk.Button(
+            gbtn,
+            text="✏ Tạo bằng Edit Image...",
+            command=self._on_open_edit_image_dialog,
+        ).pack(side=tk.LEFT, padx=(0, 6))
+        ttk.Button(
+            gbtn,
+            text="✨ Tạo tất cả ảnh còn thiếu",
+            command=self._on_generate_all_missing_assets,
+        ).pack(side=tk.LEFT)
+
+    def _build_shots_tab(self) -> None:
+        paned = ttk.PanedWindow(self.tab_shots, orient=tk.HORIZONTAL)
+        paned.pack(fill=tk.BOTH, expand=True)
+
+        left = ttk.Frame(paned)
+        paned.add(left, weight=2)
+
+        tree_wrap = ttk.Frame(left)
+        tree_wrap.pack(fill=tk.BOTH, expand=True)
+
+        cols = ("id", "title", "dur", "refs", "mode", "status", "video")
+        self.tree_shots = ttk.Treeview(tree_wrap, columns=cols, show="headings", selectmode="browse")
+        self.tree_shots.heading("id", text="Mã cảnh")
+        self.tree_shots.heading("title", text="Tiêu đề")
+        self.tree_shots.heading("dur", text="Giây / Frame")
+        self.tree_shots.heading("refs", text="Ảnh")
+        self.tree_shots.heading("mode", text="Chế độ")
+        self.tree_shots.heading("status", text="Trạng thái")
+        self.tree_shots.heading("video", text="Video")
+
+        self.tree_shots.column("id", width=100)
+        self.tree_shots.column("title", width=190)
+        self.tree_shots.column("dur", width=80, anchor=tk.CENTER)
+        self.tree_shots.column("refs", width=40, anchor=tk.CENTER)
+        self.tree_shots.column("mode", width=82, anchor=tk.CENTER)
+        self.tree_shots.column("status", width=92, anchor=tk.CENTER)
+        self.tree_shots.column("video", width=90, anchor=tk.CENTER)
+
+        ysb = ttk.Scrollbar(tree_wrap, orient=tk.VERTICAL, command=self.tree_shots.yview)
+        self.tree_shots.configure(yscrollcommand=ysb.set)
+        self.tree_shots.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        ysb.pack(side=tk.RIGHT, fill=tk.Y)
+        self.tree_shots.bind("<<TreeviewSelect>>", self._on_select_shot)
+
+        shot_mgr = ttk.Frame(left, padding=(0, 6, 0, 0))
+        shot_mgr.pack(fill=tk.X)
+        ttk.Button(
+            shot_mgr, text="+ Import JSON...", command=self._on_open_import_shot_dialog
+        ).pack(side=tk.LEFT, padx=(0, 4))
+        ttk.Button(shot_mgr, text="▲ Lên", width=7, command=lambda: self._on_move_shot(-1)).pack(
+            side=tk.LEFT, padx=2
+        )
+        ttk.Button(shot_mgr, text="▼ Xuống", width=8, command=lambda: self._on_move_shot(1)).pack(
+            side=tk.LEFT, padx=2
+        )
+        ttk.Button(
+            shot_mgr, text="✕ Xóa", width=7, command=self._on_delete_selected_shot
+        ).pack(side=tk.RIGHT)
+
+        right = ttk.Frame(paned, padding=(10, 0, 0, 0))
+        paned.add(right, weight=3)
+
+        # Visual <Picture 1..N> strip
+        self.frm_ref_strip = ttk.LabelFrame(
+            right, text="Thứ tự ảnh tham chiếu gửi vào MiniMax H3 (<Picture 1..N>)", padding=6
+        )
+        self.frm_ref_strip.pack(fill=tk.X, pady=(0, 8))
+        self.lbl_ref_empty = ttk.Label(
+            self.frm_ref_strip, text="Chọn một cảnh ở bên trái để xem bộ ảnh tham chiếu."
+        )
+        self.lbl_ref_empty.pack(anchor=tk.W)
+
+        # Optional <Video 1> motion reference bar
+        frm_vid = ttk.LabelFrame(
+            right,
+            text="Video tham chiếu chuyển động (<Video 1> — Khóa thế võ / hành động)",
+            padding=6,
+        )
+        frm_vid.pack(fill=tk.X, pady=(0, 8))
+        vid_top = ttk.Frame(frm_vid)
+        vid_top.pack(fill=tk.X)
+        ttk.Label(
+            vid_top, textvariable=self.var_shot_ref_video, foreground="#1e40af"
+        ).pack(side=tk.LEFT, fill=tk.X, expand=True)
+        ttk.Button(
+            vid_top, text="🎞 Chọn Video mẫu...", command=self._on_pick_shot_ref_video
+        ).pack(side=tk.LEFT, padx=2)
+        ttk.Button(
+            vid_top, text="+ Chèn mẫu <Video 1>", command=self._on_insert_video_ref_prompt
+        ).pack(side=tk.LEFT, padx=2)
+        ttk.Button(
+            vid_top, text="✕ Bỏ", width=6, command=self._clear_shot_ref_video
+        ).pack(side=tk.LEFT, padx=2)
+        ttk.Checkbutton(
+            frm_vid,
+            text="Dùng luôn âm thanh của video mẫu (<Audio 1>)",
+            variable=self.var_shot_ref_video_audio,
+            command=self._on_toggle_shot_ref_video_audio,
+        ).pack(anchor=tk.W, pady=(4, 0))
+
+        # Quick shot controls
+        meta_row = ttk.Frame(right)
+        meta_row.pack(fill=tk.X, pady=(0, 6))
+
+        ttk.Label(meta_row, text="Thời lượng (giây):").pack(side=tk.LEFT)
+        spn_dur = ttk.Spinbox(
+            meta_row,
+            from_=1,
+            to=30,
+            width=5,
+            textvariable=self.var_shot_duration,
+            command=self._update_shot_frame_hint,
+        )
+        spn_dur.pack(side=tk.LEFT, padx=4)
+        self.var_shot_duration.trace_add("write", lambda *_: self._update_shot_frame_hint())
+        ttk.Label(meta_row, textvariable=self.var_shot_frames_info, foreground="#2563eb").pack(
+            side=tk.LEFT, padx=(2, 12)
+        )
+
+        ttk.Label(meta_row, text="Workflow:").pack(side=tk.LEFT)
+        ttk.Combobox(
+            meta_row,
+            textvariable=self.var_shot_workflow,
+            values=("ref2va", "i2v", "t2v"),
+            state="readonly",
+            width=8,
+        ).pack(side=tk.LEFT, padx=4)
+
+        ttk.Label(meta_row, text="Seed (trống = ngẫu nhiên):").pack(side=tk.LEFT, padx=(10, 0))
+        ttk.Entry(meta_row, textvariable=self.var_shot_seed, width=16).pack(side=tk.LEFT, padx=4)
+
+        preset_row = ttk.Frame(right)
+        preset_row.pack(fill=tk.X, pady=(0, 6))
+        ttk.Label(preset_row, text="Chế độ cảnh (áp dụng riêng cho cảnh này):").pack(side=tk.LEFT)
+        cmb_shot_preset = ttk.Combobox(
+            preset_row,
+            textvariable=self.var_shot_preset,
+            values=[lbl for _, lbl, _ in SHOT_PRESET_CHOICES],
+            state="readonly",
+            width=46,
+        )
+        cmb_shot_preset.pack(side=tk.LEFT, padx=6)
+        cmb_shot_preset.bind("<<ComboboxSelected>>", self._on_shot_preset_changed)
+
+        # Prompt sub-notebook
+        self.nb_prompt = ttk.Notebook(right)
+        self.nb_prompt.pack(fill=tk.BOTH, expand=True, pady=(0, 8))
+        self.prompt_editors: dict[str, scrolledtext.ScrolledText] = {}
+        tab_labels = {
+            "subjects": "subjects (<Subject>/<Picture>)",
+            "summary": "summary",
+            "retention": "retention",
+            "detail": "detail (Hành động & Máy quay)",
+            "sound": "sound (Thoại & Âm thanh)",
+        }
+        for key in REQUIRED_PROMPT_KEYS:
+            f = ttk.Frame(self.nb_prompt, padding=4)
+            self.nb_prompt.add(f, text=tab_labels[key])
+            txt = scrolledtext.ScrolledText(f, wrap=tk.WORD, font=("Segoe UI", 9), height=10)
+            txt.pack(fill=tk.BOTH, expand=True)
+            self.prompt_editors[key] = txt
+
+        # Shot action buttons
+        sbtn = ttk.Frame(right)
+        sbtn.pack(fill=tk.X)
+        ttk.Button(sbtn, text="💾 Lưu sửa đổi cảnh", command=self._on_save_shot_edit).pack(
+            side=tk.LEFT, padx=(0, 4)
+        )
+        ttk.Button(sbtn, text="👁 Xem Prompt đầy đủ", command=self._on_preview_full_prompt).pack(
+            side=tk.LEFT, padx=4
+        )
+        ttk.Button(sbtn, text="▶ Render cảnh này", command=self._on_run_selected_shot).pack(
+            side=tk.LEFT, padx=4
+        )
+        ttk.Button(sbtn, text="↻ Render lại (Seed mới)", command=self._on_rerender_new_seed).pack(
+            side=tk.LEFT, padx=4
+        )
+        ttk.Button(sbtn, text="🎬 Mở video", command=self._on_open_selected_video).pack(
+            side=tk.LEFT, padx=4
+        )
+        ttk.Button(sbtn, text="Đặt lại Chờ", command=self._on_reset_shot_status).pack(
+            side=tk.RIGHT
+        )
+
+    def _build_settings_tab(self) -> None:
+        # Scrollable container so all 4 settings sections fit cleanly at any window height
+        wrap = ttk.Frame(self.tab_settings)
+        wrap.pack(fill=tk.BOTH, expand=True)
+
+        canvas = tk.Canvas(wrap, highlightthickness=0)
+        vsb = ttk.Scrollbar(wrap, orient=tk.VERTICAL, command=canvas.yview)
+        canvas.configure(yscrollcommand=vsb.set)
+        vsb.pack(side=tk.RIGHT, fill=tk.Y)
+        canvas.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+
+        settings_body = ttk.Frame(canvas, padding=(0, 0, 6, 0))
+        win_id = canvas.create_window((0, 0), window=settings_body, anchor=tk.NW)
+
+        def _on_body_cfg(_event=None) -> None:
+            canvas.configure(scrollregion=canvas.bbox("all"))
+
+        def _on_canvas_cfg(event) -> None:
+            canvas.itemconfigure(win_id, width=event.width)
+
+        settings_body.bind("<Configure>", _on_body_cfg)
+        canvas.bind("<Configure>", _on_canvas_cfg)
+
+        cfg = ttk.LabelFrame(settings_body, text="Cấu hình Render MiniMax H3", padding=12)
+        cfg.pack(fill=tk.X, pady=(0, 12))
+
+        grid = ttk.Frame(cfg)
+        grid.pack(fill=tk.X)
+
+        ttk.Label(grid, text="Chế độ Sampler:").grid(row=0, column=0, sticky=tk.W, pady=4)
+        ttk.Combobox(
+            grid,
+            textvariable=self.var_sampler_mode,
+            values=("pika_flex", "turbo", "full"),
+            state="readonly",
+            width=18,
+        ).grid(row=0, column=1, sticky=tk.W, padx=8, pady=4)
+        ttk.Label(
+            grid,
+            text="pika_flex = 6 bước Pika Flex (khuyên dùng) | turbo = 4/8 bước | full = 20 bước",
+            foreground="#4b5563",
+        ).grid(row=0, column=2, sticky=tk.W)
+
+        ttk.Label(grid, text="Độ phân giải (Megapixels):").grid(row=1, column=0, sticky=tk.W, pady=4)
+        ttk.Combobox(
+            grid,
+            textvariable=self.var_megapixels,
+            values=("0.5", "0.75", "0.98"),
+            width=18,
+        ).grid(row=1, column=1, sticky=tk.W, padx=8, pady=4)
+        ttk.Label(
+            grid,
+            text="0.5 MP (~544x928, nhanh & ổn định VRAM) | 0.98 MP (~736x1312, nét cao)",
+            foreground="#4b5563",
+        ).grid(row=1, column=2, sticky=tk.W)
+
+        ttk.Label(grid, text="Cỡ ảnh tham chiếu (ref_image_size):").grid(
+            row=2, column=0, sticky=tk.W, pady=4
+        )
+        ttk.Combobox(
+            grid,
+            textvariable=self.var_ref_size,
+            values=("match", "max"),
+            state="readonly",
+            width=18,
+        ).grid(row=2, column=1, sticky=tk.W, padx=8, pady=4)
+        ttk.Label(
+            grid,
+            text="match = khớp vùng pixel video (nhanh) | max = giữ chi tiết 2048px (chậm hơn nhiều)",
+            foreground="#4b5563",
+        ).grid(row=2, column=2, sticky=tk.W)
+
+        checks = ttk.Frame(cfg)
+        checks.pack(fill=tk.X, pady=(10, 0))
+        ttk.Checkbutton(
+            checks,
+            text="Tự tách nền xám ảnh nhân vật (chỉ áp dụng cho asset có remove_bg=true)",
+            variable=self.var_auto_bg,
+        ).pack(anchor=tk.W, pady=2)
+        ttk.Checkbutton(
+            checks,
+            text="Tự khử ám đỏ & cân bằng màu theo bối cảnh (H3AutoColorBalance)",
+            variable=self.var_color_bal,
+        ).pack(anchor=tk.W, pady=2)
+        ttk.Checkbutton(
+            checks,
+            text="Bật Upscale 2x RealESRGAN trên GPU Colab (render lâu hơn)",
+            variable=self.var_upscale_2x,
+        ).pack(anchor=tk.W, pady=2)
+        ttk.Checkbutton(
+            checks,
+            text="Bật Realism LoRA (giảm da nhựa nếu trên Colab đã tải LoRA này)",
+            variable=self.var_realism,
+        ).pack(anchor=tk.W, pady=2)
+        ttk.Checkbutton(
+            checks,
+            text="Render lại cả các cảnh đã xong (nếu tắt, 'Chạy tất cả' sẽ tự động Resume cảnh chưa xong)",
+            variable=self.var_overwrite_done,
+        ).pack(anchor=tk.W, pady=2)
+
+        combat = ttk.LabelFrame(
+            settings_body,
+            text="Hành động / Võ thuật (Combat LoRA & Sampler chuyên dụng)",
+            padding=12,
+        )
+        combat.pack(fill=tk.X, pady=(0, 12))
+
+        cgrid = ttk.Frame(combat)
+        cgrid.pack(fill=tk.X)
+
+        ttk.Label(cgrid, text="Action / Combat LoRA:").grid(row=0, column=0, sticky=tk.W, pady=4)
+        self.cmb_action_lora = ttk.Combobox(
+            cgrid,
+            textvariable=self.var_action_lora,
+            values=(
+                "Không dùng",
+                "Tự động (H3_COMBAT_V3)",
+                "H3_COMBAT_V3.safetensors",
+                "Bunny_weapon_combatV1.safetensors",
+                "GunFu.safetensors",
+            ),
+            width=36,
+        )
+        self.cmb_action_lora.grid(row=0, column=1, sticky=tk.W, padx=8, pady=4)
+        ttk.Label(cgrid, text="Strength:").grid(row=0, column=2, sticky=tk.W, padx=(8, 4))
+        ttk.Spinbox(
+            cgrid,
+            from_=0.1,
+            to=1.5,
+            increment=0.05,
+            width=6,
+            textvariable=self.var_action_strength,
+        ).grid(row=0, column=3, sticky=tk.W, pady=4)
+
+        ttk.Label(cgrid, text="Trigger word (tùy chọn):").grid(row=1, column=0, sticky=tk.W, pady=4)
+        ttk.Combobox(
+            cgrid,
+            textvariable=self.var_action_trigger,
+            values=("", "prfight2", "prfight2, prfin1", "BUNNY", "wushu_action"),
+            width=36,
+        ).grid(row=1, column=1, sticky=tk.W, padx=8, pady=4)
+        ttk.Label(
+            cgrid,
+            text="(H3_COMBAT_V3: trống hoặc prfight2 | Weapon/GunFu: BUNNY)",
+            foreground="#4b5563",
+        ).grid(row=1, column=2, columnspan=2, sticky=tk.W, padx=8)
+
+        ttk.Label(cgrid, text="Sampler / Scheduler:").grid(row=2, column=0, sticky=tk.W, pady=4)
+        ttk.Combobox(
+            cgrid,
+            textvariable=self.var_sampler_preset,
+            values=(
+                "auto",
+                "euler + beta (Combat V3)",
+                "res_multistep + simple (Combat V3)",
+                "euler + simple",
+            ),
+            state="readonly",
+            width=36,
+        ).grid(row=2, column=1, sticky=tk.W, padx=8, pady=4)
+        ttk.Label(cgrid, text="Số bước (Full):").grid(row=2, column=2, sticky=tk.W, padx=(8, 4))
+        ttk.Spinbox(
+            cgrid, from_=6, to=40, width=6, textvariable=self.var_custom_steps
+        ).grid(row=2, column=3, sticky=tk.W, pady=4)
+
+        cbtn = ttk.Frame(combat)
+        cbtn.pack(fill=tk.X, pady=(6, 0))
+        ttk.Button(
+            cbtn,
+            text="🥋 Áp dụng Preset Võ thuật / Hành động (Full 20 bước + H3_COMBAT_V3 + euler/beta)",
+            command=self._apply_combat_preset,
+        ).pack(side=tk.LEFT)
+
+        tg_frame = ttk.LabelFrame(
+            settings_body,
+            text="Thông báo Telegram Bot (Hoàn thành & Lỗi dừng)",
+            padding=10,
+        )
+        tg_frame.pack(fill=tk.X, pady=(0, 12))
+
+        tg_chk = ttk.Frame(tg_frame)
+        tg_chk.pack(fill=tk.X, pady=(0, 6))
+        ttk.Checkbutton(
+            tg_chk,
+            text="Bật thông báo Telegram",
+            variable=self.var_tg_enabled,
+            command=lambda: self._sync_telegram_ui_to_config(save=True),
+        ).pack(side=tk.LEFT, padx=(0, 14))
+        ttk.Checkbutton(
+            tg_chk,
+            text="Báo khi hoàn thành",
+            variable=self.var_tg_on_done,
+            command=lambda: self._sync_telegram_ui_to_config(save=True),
+        ).pack(side=tk.LEFT, padx=(0, 14))
+        ttk.Checkbutton(
+            tg_chk,
+            text="Báo khi có lỗi dừng",
+            variable=self.var_tg_on_error,
+            command=lambda: self._sync_telegram_ui_to_config(save=True),
+        ).pack(side=tk.LEFT)
+
+        tg_grid = ttk.Frame(tg_frame)
+        tg_grid.pack(fill=tk.X)
+
+        ttk.Label(tg_grid, text="Bot Token:").grid(row=0, column=0, sticky=tk.W, pady=3)
+        self.ent_tg_token = ttk.Entry(
+            tg_grid, textvariable=self.var_tg_token, show="*", width=50
+        )
+        self.ent_tg_token.grid(row=0, column=1, columnspan=3, sticky=tk.W, padx=(8, 6), pady=3)
+        ttk.Checkbutton(
+            tg_grid,
+            text="Hiện",
+            variable=self.var_tg_show_token,
+            command=self._toggle_telegram_token_visibility,
+        ).grid(row=0, column=4, sticky=tk.W, padx=2, pady=3)
+
+        ttk.Label(tg_grid, text="Chat ID:").grid(row=1, column=0, sticky=tk.W, pady=3)
+        ttk.Entry(tg_grid, textvariable=self.var_tg_chat_id, width=22).grid(
+            row=1, column=1, sticky=tk.W, padx=(8, 6), pady=3
+        )
+        ttk.Button(
+            tg_grid, text="🔍 Tự dò Chat ID", command=self._on_telegram_detect_chat_id
+        ).grid(row=1, column=2, sticky=tk.W, padx=2, pady=3)
+        ttk.Button(
+            tg_grid, text="💾 Lưu cấu hình", command=self._on_telegram_save_config
+        ).grid(row=1, column=3, sticky=tk.W, padx=2, pady=3)
+        ttk.Button(
+            tg_grid, text="📨 Gửi tin nhắn thử", command=self._on_telegram_test
+        ).grid(row=1, column=4, sticky=tk.W, padx=4, pady=3)
+
+        ttk.Label(
+            tg_frame,
+            textvariable=self.var_tg_status,
+            foreground="#1d4ed8",
+        ).pack(anchor=tk.W, pady=(6, 2))
+        ttk.Label(
+            tg_frame,
+            text="Mẹo: Mở Telegram nhắn '/start' hoặc 'hi' cho @thic_autu_bot rồi bấm 'Tự dò Chat ID' (hoặc dán Chat ID lấy từ @userinfobot).",
+            foreground="#4b5563",
+        ).pack(anchor=tk.W)
+
+        post = ttk.LabelFrame(settings_body, text="Hậu kỳ & Quản lý phiên", padding=12)
+        post.pack(fill=tk.X)
+
+        pbtn = ttk.Frame(post)
+        pbtn.pack(fill=tk.X)
+        ttk.Button(pbtn, text="📝 Xuất phụ đề .SRT", command=self._on_export_srt).pack(
+            side=tk.LEFT, padx=(0, 8)
+        )
+        ttk.Button(
+            pbtn,
+            text="🎞 Ghép video hoàn chỉnh (FFmpeg)",
+            command=self._on_merge_videos,
+        ).pack(side=tk.LEFT, padx=(0, 8))
+        ttk.Button(
+            pbtn,
+            text="🔄 Tải lại trạng thái từ state.json",
+            command=self._reload_state_and_refresh,
+        ).pack(side=tk.LEFT, padx=(0, 8))
+        ttk.Button(
+            pbtn,
+            text="📂 Mở thư mục output dự án",
+            command=lambda: self._open_path(self._project_output_dir()),
+        ).pack(side=tk.LEFT)
+
+    # ------------------------------------------------------------------
+    # Logging & Helpers
+    # ------------------------------------------------------------------
+    def log(self, message: str) -> None:
+        ts = datetime.datetime.now().strftime("%H:%M:%S")
+        line = f"[{ts}] {message}\n"
+
+        def _append() -> None:
+            self.log_box.configure(state=tk.NORMAL)
+            self.log_box.insert(tk.END, line)
+            self.log_box.see(tk.END)
+            self.log_box.configure(state=tk.DISABLED)
+
+        if threading.current_thread() is threading.main_thread():
+            _append()
+        else:
+            self.root.after(0, _append)
+
+    def _set_progress(self, pct: float, text: str) -> None:
+        def _apply() -> None:
+            self.progress["value"] = max(0.0, min(100.0, pct))
+            self.var_progress_text.set(text)
+
+        if threading.current_thread() is threading.main_thread():
+            _apply()
+        else:
+            self.root.after(0, _apply)
+
+    def _set_running_ui(self, running: bool) -> None:
+        self.is_running = running
+        state_idle = tk.DISABLED if running else tk.NORMAL
+        state_run = tk.NORMAL if running else tk.DISABLED
+        self.btn_run_all.configure(state=state_idle)
+        self.btn_run_one.configure(state=state_idle)
+        self.btn_stop.configure(state=state_run)
+
+    def _project_id(self) -> str:
+        if self.script_data:
+            return str(self.script_data.get("project", {}).get("id") or "h3_project")
+        return "h3_project"
+
+    def _project_display_name(self) -> str:
+        if self.script_data:
+            proj = self.script_data.get("project") or {}
+            title = str(proj.get("title") or "").strip()
+            pid = str(proj.get("id") or "").strip()
+            if title and pid and title != pid:
+                return f"{title} ({pid})"
+            return title or pid or "h3_project"
+        return "h3_project"
+
+    @staticmethod
+    def _format_elapsed(seconds: float) -> str:
+        total_s = max(0, int(round(seconds)))
+        h, rem = divmod(total_s, 3600)
+        m, s = divmod(rem, 60)
+        if h > 0:
+            return f"{h}h {m:02d}m {s:02d}s"
+        if m > 0:
+            return f"{m}m {s:02d}s"
+        return f"{s}s"
+
+    def _format_telegram_status(self) -> str:
+        cfg = self.notifier.config
+        bot_lbl = f"@{cfg.bot_username}" if cfg.bot_username else "Telegram Bot"
+        if not cfg.enabled:
+            return "Trạng thái: Đã tắt thông báo Telegram."
+        if not cfg.bot_token:
+            return "Trạng thái: Chưa nhập Bot Token."
+        if not cfg.chat_id:
+            return f"Trạng thái: {bot_lbl} — Chưa có Chat ID (hãy nhắn bot rồi bấm 'Tự dò Chat ID')."
+        return f"Trạng thái: Sẵn sàng ({bot_lbl} -> Chat ID {cfg.chat_id})."
+
+    def _toggle_telegram_token_visibility(self) -> None:
+        self.ent_tg_token.configure(show="" if self.var_tg_show_token.get() else "*")
+
+    def _sync_telegram_ui_to_config(self, save: bool = True) -> None:
+        self.notifier.update_config(
+            save=save,
+            enabled=self.var_tg_enabled.get(),
+            notify_on_done=self.var_tg_on_done.get(),
+            notify_on_error=self.var_tg_on_error.get(),
+            bot_token=self.var_tg_token.get(),
+            chat_id=self.var_tg_chat_id.get(),
+        )
+        self.var_tg_status.set(self._format_telegram_status())
+
+    def _on_telegram_save_config(self) -> None:
+        self._sync_telegram_ui_to_config(save=True)
+        self.log("Đã lưu cấu hình Telegram.")
+
+    def _on_telegram_detect_chat_id(self) -> None:
+        self._sync_telegram_ui_to_config(save=True)
+        if not self.notifier.config.bot_token:
+            messagebox.showwarning("Thiếu Bot Token", "Hãy nhập Bot Token trước.")
+            return
+        self.var_tg_status.set("Đang kiểm tra Bot & tự dò Chat ID...")
+
+        def _worker() -> None:
+            self.notifier.get_me()
+            cid, msg = self.notifier.detect_chat_id()
+
+            def _ui() -> None:
+                if cid:
+                    self.var_tg_chat_id.set(cid)
+                    self.log(f"[Telegram] {msg}")
+                    messagebox.showinfo("Thành công", msg)
+                else:
+                    self.log(f"[Telegram] {msg}")
+                    messagebox.showwarning("Chưa dò được Chat ID", msg)
+                self.var_tg_status.set(self._format_telegram_status())
+
+            self.root.after(0, _ui)
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def _on_telegram_test(self) -> None:
+        self._sync_telegram_ui_to_config(save=True)
+        if not self.notifier.config.bot_token:
+            messagebox.showwarning("Thiếu Bot Token", "Hãy nhập Bot Token trước.")
+            return
+        self.var_tg_status.set("Đang gửi tin nhắn thử qua Telegram...")
+
+        def _on_res(ok: bool, msg: str) -> None:
+            def _ui() -> None:
+                if self.notifier.config.chat_id and not self.var_tg_chat_id.get().strip():
+                    self.var_tg_chat_id.set(self.notifier.config.chat_id)
+                self.var_tg_status.set(self._format_telegram_status())
+                self.log(f"[Telegram Test] {msg}")
+                if ok:
+                    messagebox.showinfo("Telegram Test", msg)
+                else:
+                    messagebox.showwarning("Telegram Test thất bại", msg)
+
+            self.root.after(0, _ui)
+
+        self.notifier.send_async(
+            f"🔔 [H3 Director] Kiểm tra kết nối Telegram Bot thành công!\n📁 Dự án hiện tại: {self._project_display_name()}",
+            on_result=_on_res,
+            force=True,
+        )
+
+    def _project_output_dir(self) -> pathlib.Path:
+        p = self.outputs_dir / self._project_id()
+        p.mkdir(parents=True, exist_ok=True)
+        return p
+
+    def _state_path(self) -> pathlib.Path:
+        return self._project_output_dir() / "state.json"
+
+    def _load_state(self) -> None:
+        with self._state_lock:
+            sp = self._state_path()
+            if sp.is_file():
+                try:
+                    self.render_state = json.loads(sp.read_text(encoding="utf-8"))
+                    return
+                except Exception:
+                    pass
+            self.render_state = {}
+
+    def _save_state(self) -> None:
+        with self._state_lock:
+            sp = self._state_path()
+            sp.parent.mkdir(parents=True, exist_ok=True)
+            sp.write_text(
+                json.dumps(self.render_state, ensure_ascii=False, indent=2) + "\n",
+                encoding="utf-8",
+            )
+
+    def _get_shot_state(self, shot_id: str) -> dict[str, Any]:
+        with self._state_lock:
+            return self.render_state.setdefault(shot_id, {"status": "pending"})
+
+    def _apply_combat_preset(self) -> None:
+        self.var_sampler_mode.set("full")
+        self.var_action_lora.set("Tự động (H3_COMBAT_V3)")
+        self.var_action_strength.set("0.85")
+        self.var_sampler_preset.set("euler + beta (Combat V3)")
+        self.var_custom_steps.set("20")
+        self.log(
+            "Đã bật Preset Võ thuật / Hành động: Full 20 bước + H3_COMBAT_V3 (0.85) + euler/beta."
+        )
+
+    def _current_render_settings(self) -> RenderSettings:
+        try:
+            mp = float(self.var_megapixels.get())
+        except ValueError:
+            mp = 0.5
+        try:
+            action_strength = float(self.var_action_strength.get())
+        except ValueError:
+            action_strength = 0.85
+        try:
+            custom_steps = max(1, int(float(self.var_custom_steps.get())))
+        except ValueError:
+            custom_steps = 20
+
+        raw_lora = self.var_action_lora.get().strip()
+        if raw_lora in ("", "Không dùng", "None"):
+            action_lora_name = ""
+        elif raw_lora.startswith("Tự động"):
+            action_lora_name = "auto_combat"
+        else:
+            action_lora_name = raw_lora
+
+        preset = self.var_sampler_preset.get().strip()
+        if preset.startswith("euler + beta"):
+            sampler_override, scheduler_override = "euler", "beta"
+        elif preset.startswith("res_multistep + simple"):
+            sampler_override, scheduler_override = "res_multistep", "simple"
+        elif preset.startswith("euler + simple"):
+            sampler_override, scheduler_override = "euler", "simple"
+        else:
+            sampler_override, scheduler_override = "auto", "auto"
+
+        return RenderSettings(
+            sampler_mode=self.var_sampler_mode.get(),
+            megapixels=mp,
+            ref_image_size=self.var_ref_size.get(),
+            enable_auto_bg=self.var_auto_bg.get(),
+            enable_color_balance=self.var_color_bal.get(),
+            enable_upscale_2x=self.var_upscale_2x.get(),
+            enable_realism_lora=self.var_realism.get(),
+            action_lora_name=action_lora_name,
+            action_lora_strength=action_strength,
+            action_trigger=self.var_action_trigger.get().strip(),
+            sampler_override=sampler_override,
+            scheduler_override=scheduler_override,
+            custom_steps=custom_steps,
+        )
+
+    def _open_path(self, path: pathlib.Path) -> None:
+        path.mkdir(parents=True, exist_ok=True)
+        try:
+            os.startfile(str(path))
+        except Exception as exc:
+            messagebox.showerror("Lỗi", f"Không thể mở thư mục:\n{exc}")
+
+    # ------------------------------------------------------------------
+    # Script Loading & Refreshing
+    # ------------------------------------------------------------------
+    def load_script_file(self, path: pathlib.Path) -> None:
+        try:
+            data = load_script(path)
+        except Exception as exc:
+            messagebox.showerror("Lỗi đọc JSON", f"Không thể đọc file kịch bản:\n{exc}")
+            return
+
+        self.script_path = path
+        self.script_data = data
+        self.var_script.set(str(path))
+        self.selected_asset_id = None
+        self.selected_shot_idx = None
+        self._load_state()
+        self.refresh_assets_tree()
+        self.refresh_shots_tree()
+        self.log(
+            f"Đã mở kịch bản '{data['project']['title']}' ({len(data['assets'])} assets, {len(data['shots'])} shots)."
+        )
+
+        report = validate_project(data, self.assets_dir)
+        if report["missing_assets"]:
+            self.log(
+                f"[Cảnh báo] Thiếu {len(report['missing_assets'])} file ảnh trong '{self.assets_dir}': {', '.join(report['missing_assets'])}"
+            )
+
+    def refresh_assets_tree(self) -> None:
+        for iid in self.tree_assets.get_children():
+            self.tree_assets.delete(iid)
+        if not self.script_data:
+            return
+        pid = self._project_id()
+        for ref_id, info in self.script_data["assets"].items():
+            resolved = resolve_asset_path(info.get("file", ""), self.assets_dir, pid)
+            exists = bool(info.get("file")) and resolved.is_file()
+            bg_text = "Tách nền" if info.get("remove_bg") else "Giữ gốc"
+            status_text = "✓ Có file" if exists else "✗ Thiếu file"
+            self.tree_assets.insert(
+                "",
+                tk.END,
+                iid=ref_id,
+                values=(ref_id, info.get("type", ""), info.get("file", ""), bg_text, status_text),
+            )
+        if self.selected_asset_id and self.tree_assets.exists(self.selected_asset_id):
+            self.tree_assets.selection_set(self.selected_asset_id)
+        elif self.script_data["assets"]:
+            first_id = next(iter(self.script_data["assets"]))
+            self.tree_assets.selection_set(first_id)
+            self._show_asset_details(first_id)
+
+    def refresh_shots_tree(self) -> None:
+        for iid in self.tree_shots.get_children():
+            self.tree_shots.delete(iid)
+        if not self.script_data:
+            return
+        for idx, shot in enumerate(self.script_data["shots"]):
+            sid = shot["id"]
+            st = self._get_shot_state(sid)
+            status = st.get("status", "pending")
+            out_file = st.get("output_file") or ""
+            if status == "done" and out_file and not pathlib.Path(out_file).is_file():
+                status = "pending"
+                st["status"] = "pending"
+            dur = shot.get("duration", 5)
+            frames = snap_h3_frames(dur)
+            preset_key = str(shot.get("action_preset") or "default").lower()
+            mode_badge = SHOT_PRESET_BADGE_BY_KEY.get(preset_key, "Mặc định")
+            vid_name = pathlib.Path(out_file).name if (out_file and pathlib.Path(out_file).is_file()) else "-"
+            status_lbl = STATUS_LABELS.get(status, status)
+            if status == "running" and st.get("worker_id"):
+                status_lbl = f"Đang chạy [{st['worker_id']}]"
+            self.tree_shots.insert(
+                "",
+                tk.END,
+                iid=str(idx),
+                values=(
+                    sid,
+                    shot.get("title", ""),
+                    f"{dur:g}s ({frames}f)",
+                    len(shot.get("refs", [])),
+                    mode_badge,
+                    status_lbl,
+                    vid_name,
+                ),
+            )
+        if self.selected_shot_idx is not None and self.tree_shots.exists(str(self.selected_shot_idx)):
+            self.tree_shots.selection_set(str(self.selected_shot_idx))
+        elif self.script_data["shots"]:
+            self.tree_shots.selection_set("0")
+            self._show_shot_details(0)
+
+    def _reload_state_and_refresh(self) -> None:
+        self._load_state()
+        self.refresh_shots_tree()
+        self.log("Đã tải lại state.json.")
+
+    # ------------------------------------------------------------------
+    # Asset Tab Interactions
+    # ------------------------------------------------------------------
+    def _on_select_asset(self, _event=None) -> None:
+        sel = self.tree_assets.selection()
+        if not sel:
+            return
+        self._show_asset_details(sel[0])
+
+    def _show_asset_details(self, ref_id: str) -> None:
+        if not self.script_data or ref_id not in self.script_data["assets"]:
+            return
+        self.selected_asset_id = ref_id
+        info = self.script_data["assets"][ref_id]
+        self.var_asset_type.set(info.get("type", "environment"))
+        self.var_asset_remove_bg.set(bool(info.get("remove_bg", False)))
+        self.var_asset_file.set(info.get("file", ""))
+
+        self.txt_asset_gen_prompt.delete("1.0", tk.END)
+        if info.get("gen_prompt"):
+            self.txt_asset_gen_prompt.insert("1.0", info["gen_prompt"])
+
+        path = resolve_asset_path(info.get("file", ""), self.assets_dir, self._project_id())
+        if path.is_file():
+            try:
+                with Image.open(path) as img:
+                    thumb = img.copy()
+                    thumb.thumbnail((190, 260))
+                self._asset_preview_img = ImageTk.PhotoImage(thumb)
+                self.lbl_asset_preview.configure(
+                    image=self._asset_preview_img, text="", width=190, height=260
+                )
+            except Exception as exc:
+                self._asset_preview_img = None
+                self.lbl_asset_preview.configure(
+                    image="", text=f"Lỗi đọc ảnh:\n{exc}", width=26, height=15
+                )
+        else:
+            self._asset_preview_img = None
+            self.lbl_asset_preview.configure(
+                image="",
+                text=f"THIẾU FILE\n\n{info.get('file', '')}\n\nĐặt vào thư mục:\nassets\\",
+                width=26,
+                height=15,
+            )
+
+    def _on_pick_asset_file(self) -> None:
+        if not self.script_data or not self.selected_asset_id:
+            return
+        chosen = filedialog.askopenfilename(
+            title="Chọn ảnh tham chiếu",
+            filetypes=[("Image files", "*.png *.jpg *.jpeg *.webp *.bmp"), ("All files", "*.*")],
+        )
+        if not chosen:
+            return
+        src = pathlib.Path(chosen)
+        expected_name = self.var_asset_file.get().strip() or src.name
+        dest = self.assets_dir / expected_name
+
+        if src.resolve() != dest.resolve():
+            copy_into = messagebox.askyesnocancel(
+                "Sao chép vào thư mục assets\\",
+                f"Bạn có muốn sao chép ảnh này vào:\n{dest}\n\n"
+                "(Chọn Yes để copy vào assets\\ theo tên chuẩn của kịch bản; "
+                "No để dùng trực tiếp đường dẫn gốc)",
+            )
+            if copy_into is None:
+                return
+            if copy_into:
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(src, dest)
+                self.var_asset_file.set(expected_name)
+                self.log(f"Đã chép {src.name} -> {dest}")
+            else:
+                self.var_asset_file.set(str(src))
+        self._on_save_asset_edit()
+
+    def _on_pick_asset_from_video(self) -> tk.Toplevel | None:
+        if not self.script_data or not self.selected_asset_id:
+            return None
+        ref_id = self.selected_asset_id
+        default_name = self.var_asset_file.get().strip() or f"{ref_id}.png"
+
+        def _on_chosen(
+            saved_path: pathlib.Path, _atype: str, _remove_bg: bool, _pos: str
+        ) -> None:
+            try:
+                rel = saved_path.relative_to(self.assets_dir)
+                self.var_asset_file.set(str(rel))
+            except ValueError:
+                self.var_asset_file.set(str(saved_path))
+            self._on_save_asset_edit()
+            self.log(f"Đã cập nhật ảnh cho asset '{ref_id}' từ video -> {saved_path.name}")
+
+        return self._open_video_frame_picker(
+            title=f"Lấy ảnh từ Video cho {ref_id}",
+            default_filename=default_name,
+            on_selected=_on_chosen,
+            ask_asset_meta=False,
+        )
+
+    def _on_save_asset_edit(self) -> None:
+        if not self.script_data or not self.selected_asset_id:
+            return
+        info = self.script_data["assets"][self.selected_asset_id]
+        info["type"] = self.var_asset_type.get()
+        info["remove_bg"] = bool(self.var_asset_remove_bg.get())
+        info["file"] = self.var_asset_file.get().strip()
+        gp = self.txt_asset_gen_prompt.get("1.0", tk.END).strip()
+        if gp:
+            info["gen_prompt"] = gp
+        else:
+            info.pop("gen_prompt", None)
+
+        self.refresh_assets_tree()
+        self._show_asset_details(self.selected_asset_id)
+        if self.selected_shot_idx is not None:
+            self._show_shot_details(self.selected_shot_idx)
+        self.log(f"Đã cập nhật cấu hình asset '{self.selected_asset_id}'.")
+
+    # ------------------------------------------------------------------
+    # Shot Tab Interactions
+    # ------------------------------------------------------------------
+    def _on_select_shot(self, _event=None) -> None:
+        sel = self.tree_shots.selection()
+        if not sel:
+            return
+        self._show_shot_details(int(sel[0]))
+
+    def _update_shot_frame_hint(self) -> None:
+        try:
+            dur = float(self.var_shot_duration.get())
+            frames = snap_h3_frames(dur)
+            self.var_shot_frames_info.set(f"= {frames} frames (24fps)")
+        except Exception:
+            self.var_shot_frames_info.set("= ? frames")
+
+    def _make_placeholder_thumb(self, label: str, bg_hex: str) -> ImageTk.PhotoImage:
+        img = Image.new("RGB", (88, 118), bg_hex)
+        draw = ImageDraw.Draw(img)
+        draw.rectangle([1, 1, 86, 116], outline="#9ca3af", width=1)
+        draw.text((8, 48), label[:13], fill="#ffffff")
+        return ImageTk.PhotoImage(img)
+
+    def _render_shot_ref_strip(self, shot: dict[str, Any]) -> None:
+        for child in self.frm_ref_strip.winfo_children():
+            child.destroy()
+        self._tk_images.clear()
+
+        ref_bar = ttk.Frame(self.frm_ref_strip)
+        ref_bar.pack(fill=tk.X, pady=(0, 6))
+        ttk.Button(ref_bar, text="+ Từ Asset", command=self._on_add_ref_from_asset).pack(
+            side=tk.LEFT, padx=(0, 4)
+        )
+        ttk.Button(ref_bar, text="+ Ảnh từ máy", command=self._on_add_ref_from_file).pack(
+            side=tk.LEFT, padx=(0, 4)
+        )
+        ttk.Button(
+            ref_bar, text="🎞 Frame từ Video...", command=self._on_add_ref_from_video
+        ).pack(side=tk.LEFT, padx=(0, 4))
+        ttk.Button(
+            ref_bar,
+            text="+ @PREV_LAST_FRAME",
+            command=lambda: self._add_shot_ref("@PREV_LAST_FRAME"),
+        ).pack(side=tk.LEFT)
+
+        refs = shot.get("refs") or []
+        if not refs:
+            ttk.Label(self.frm_ref_strip, text="Cảnh này không sử dụng ảnh tham chiếu.").pack(
+                anchor=tk.W
+            )
+            return
+
+        pid = self._project_id()
+        assets = self.script_data["assets"] if self.script_data else {}
+        strip = ttk.Frame(self.frm_ref_strip)
+        strip.pack(fill=tk.X)
+
+        for idx, ref_id in enumerate(refs, start=1):
+            slot_i = idx - 1
+            card = ttk.Frame(strip, padding=4, relief=tk.GROOVE, borderwidth=1)
+            card.pack(side=tk.LEFT, padx=(0, 6), pady=2)
+
+            is_real_asset = False
+            if ref_id == "@PREV_LAST_FRAME":
+                tk_img = self._make_placeholder_thumb("PREV FRAME", "#92400e")
+                badge_text = "Frame cuối trước"
+                badge_fg = "#b45309"
+            else:
+                info = assets.get(ref_id)
+                if not info:
+                    tk_img = self._make_placeholder_thumb("UNKNOWN", "#7f1d1d")
+                    badge_text = "KHÔNG TỒN TẠI"
+                    badge_fg = "#dc2626"
+                else:
+                    is_real_asset = True
+                    p = resolve_asset_path(info.get("file", ""), self.assets_dir, pid)
+                    if p.is_file():
+                        try:
+                            with Image.open(p) as im:
+                                im_copy = im.copy()
+                                im_copy.thumbnail((88, 118))
+                                canvas = Image.new("RGB", (88, 118), "#111827")
+                                ox = (88 - im_copy.width) // 2
+                                oy = (118 - im_copy.height) // 2
+                                canvas.paste(im_copy, (ox, oy))
+                            tk_img = ImageTk.PhotoImage(canvas)
+                            if info.get("remove_bg") and self.var_auto_bg.get():
+                                badge_text = "Tách nền xám"
+                                badge_fg = "#1d4ed8"
+                            else:
+                                badge_text = "Giữ nguyên nền"
+                                badge_fg = "#15803d"
+                        except Exception:
+                            tk_img = self._make_placeholder_thumb("ERR IMG", "#7f1d1d")
+                            badge_text = "LỖI ĐỌC ẢNH"
+                            badge_fg = "#dc2626"
+                    else:
+                        tk_img = self._make_placeholder_thumb("THIEU FILE", "#7f1d1d")
+                        badge_text = "THIẾU FILE"
+                        badge_fg = "#dc2626"
+
+            self._tk_images.append(tk_img)
+            ttk.Label(card, text=f"<Picture {idx}>", font=("Segoe UI", 8, "bold")).pack()
+            ttk.Label(card, image=tk_img).pack(pady=2)
+            ttk.Label(card, text=ref_id[:16], font=("Segoe UI", 8)).pack()
+            ttk.Label(card, text=badge_text, foreground=badge_fg, font=("Segoe UI", 8, "bold")).pack()
+
+            ctrl = ttk.Frame(card)
+            ctrl.pack(fill=tk.X, pady=(3, 0))
+            ttk.Button(
+                ctrl,
+                text="◀",
+                width=2,
+                state=tk.DISABLED if slot_i == 0 else tk.NORMAL,
+                command=lambda i=slot_i: self._move_shot_ref(i, -1),
+            ).pack(side=tk.LEFT, padx=1)
+            ttk.Button(
+                ctrl,
+                text="▶",
+                width=2,
+                state=tk.DISABLED if slot_i >= len(refs) - 1 else tk.NORMAL,
+                command=lambda i=slot_i: self._move_shot_ref(i, 1),
+            ).pack(side=tk.LEFT, padx=1)
+            ttk.Button(
+                ctrl,
+                text="Đổi",
+                width=4,
+                command=lambda i=slot_i: self._on_replace_shot_ref(i),
+            ).pack(side=tk.LEFT, padx=1)
+            ttk.Button(
+                ctrl,
+                text="BG",
+                width=3,
+                state=tk.NORMAL if is_real_asset else tk.DISABLED,
+                command=lambda i=slot_i: self._toggle_shot_ref_bg(i),
+            ).pack(side=tk.LEFT, padx=1)
+            ttk.Button(
+                ctrl,
+                text="✕",
+                width=2,
+                command=lambda i=slot_i: self._remove_shot_ref(i),
+            ).pack(side=tk.RIGHT, padx=1)
+
+    # ------------------------------------------------------------------
+    # Flexible Shot & Reference Management
+    # ------------------------------------------------------------------
+    def _refresh_after_ref_change(self) -> None:
+        self.refresh_assets_tree()
+        self.refresh_shots_tree()
+        if self.selected_shot_idx is not None:
+            self._show_shot_details(self.selected_shot_idx)
+
+    def _register_file_as_asset(
+        self,
+        src_path: pathlib.Path,
+        asset_type: str = "environment",
+        remove_bg: bool = False,
+        copy_to_assets: bool = True,
+        preferred_id: str | None = None,
+    ) -> str:
+        """Ensure an image file is registered as an asset in script_data['assets'] and return its ref_id."""
+        assert self.script_data is not None
+        assets = self.script_data["assets"]
+        stored_file = str(src_path)
+
+        if copy_to_assets:
+            dest = self.assets_dir / src_path.name
+            if src_path.resolve() != dest.resolve():
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(src_path, dest)
+            stored_file = src_path.name
+        else:
+            try:
+                stored_file = str(src_path.relative_to(self.assets_dir))
+            except ValueError:
+                stored_file = str(src_path)
+
+        base = preferred_id or (
+            "".join(ch if ch.isalnum() or ch in ("_", "-") else "_" for ch in src_path.stem).upper()
+            or "REF_IMAGE"
+        )
+        ref_id = make_unique_id(base, set(assets.keys()))
+        assets[ref_id] = {
+            "type": asset_type,
+            "file": stored_file,
+            "remove_bg": bool(remove_bg),
+        }
+        return ref_id
+
+    def _add_shot_ref(self, ref_id: str, position: str = "end") -> None:
+        if not self.script_data or self.selected_shot_idx is None:
+            return
+        shot = self.script_data["shots"][self.selected_shot_idx]
+        refs = shot.setdefault("refs", [])
+        if position == "first":
+            refs.insert(0, ref_id)
+        else:
+            refs.append(ref_id)
+        self._refresh_after_ref_change()
+        self.log(f"{shot['id']}: đã thêm ảnh tham chiếu '{ref_id}' ({len(refs)} ảnh).")
+
+    def _move_shot_ref(self, idx: int, delta: int) -> None:
+        if not self.script_data or self.selected_shot_idx is None:
+            return
+        refs = self.script_data["shots"][self.selected_shot_idx].setdefault("refs", [])
+        target = idx + delta
+        if not (0 <= idx < len(refs) and 0 <= target < len(refs)):
+            return
+        refs[idx], refs[target] = refs[target], refs[idx]
+        self._refresh_after_ref_change()
+
+    def _remove_shot_ref(self, idx: int) -> None:
+        if not self.script_data or self.selected_shot_idx is None:
+            return
+        shot = self.script_data["shots"][self.selected_shot_idx]
+        refs = shot.setdefault("refs", [])
+        if 0 <= idx < len(refs):
+            removed = refs.pop(idx)
+            self._refresh_after_ref_change()
+            self.log(f"{shot['id']}: đã bỏ <Picture {idx + 1}> ({removed}).")
+
+    def _toggle_shot_ref_bg(self, idx: int) -> None:
+        if not self.script_data or self.selected_shot_idx is None:
+            return
+        refs = self.script_data["shots"][self.selected_shot_idx].get("refs") or []
+        if not (0 <= idx < len(refs)):
+            return
+        ref_id = refs[idx]
+        info = self.script_data["assets"].get(ref_id)
+        if not info:
+            return
+        info["remove_bg"] = not bool(info.get("remove_bg", False))
+        self._refresh_after_ref_change()
+        if self.selected_asset_id == ref_id:
+            self._show_asset_details(ref_id)
+
+    def _pick_asset_id_dialog(self, title: str, on_pick: Callable[[str], None]) -> tk.Toplevel | None:
+        if not self.script_data or not self.script_data["assets"]:
+            messagebox.showinfo("Thông báo", "Chưa có asset nào trong kịch bản.")
+            return None
+        pid = self._project_id()
+        assets = self.script_data["assets"]
+        choices = []
+        for aid, info in assets.items():
+            p = resolve_asset_path(info.get("file", ""), self.assets_dir, pid)
+            choices.append(f"{aid} ({info.get('file', '')}) [{'✓' if p.is_file() else '✗'}]")
+
+        dlg = tk.Toplevel(self.root)
+        dlg.title(title)
+        dlg.geometry("460x160")
+        dlg.transient(self.root)
+        dlg.grab_set()
+        frm = ttk.Frame(dlg, padding=12)
+        frm.pack(fill=tk.BOTH, expand=True)
+        ttk.Label(frm, text="Chọn Asset có sẵn trong dự án:").pack(anchor=tk.W)
+        var = tk.StringVar(value=choices[0])
+        ttk.Combobox(frm, textvariable=var, values=choices, state="readonly", width=55).pack(
+            fill=tk.X, pady=8
+        )
+        btns = ttk.Frame(frm)
+        btns.pack(fill=tk.X)
+
+        def _ok() -> None:
+            aid = var.get().split(" (", 1)[0].strip()
+            dlg.destroy()
+            if aid:
+                on_pick(aid)
+
+        ttk.Button(btns, text="Chọn", command=_ok).pack(side=tk.RIGHT, padx=(6, 0))
+        ttk.Button(btns, text="Hủy", command=dlg.destroy).pack(side=tk.RIGHT)
+        return dlg
+
+    def _on_add_ref_from_asset(self) -> None:
+        if not self.script_data or self.selected_shot_idx is None:
+            return
+        self._pick_asset_id_dialog(
+            "Thêm ảnh tham chiếu từ Asset",
+            lambda aid: self._add_shot_ref(aid, position="end"),
+        )
+
+    def _on_add_ref_from_file(self) -> None:
+        if not self.script_data or self.selected_shot_idx is None:
+            return
+        chosen = filedialog.askopenfilename(
+            title="Chọn ảnh từ máy tính để thêm vào cảnh",
+            filetypes=[("Image files", "*.png *.jpg *.jpeg *.webp *.bmp"), ("All files", "*.*")],
+        )
+        if not chosen:
+            return
+        src = pathlib.Path(chosen)
+        is_char = messagebox.askyesno(
+            "Tách nền ảnh mới?",
+            f"Ảnh '{src.name}' có phải là ẢNH NHÂN VẬT cần tự tách nền xám không?\n"
+            "(Yes = Nhân vật tách nền xám | No = Khung đầu / Bối cảnh giữ nguyên nền)",
+        )
+        ref_id = self._register_file_as_asset(
+            src,
+            asset_type="character" if is_char else "environment",
+            remove_bg=is_char,
+            copy_to_assets=True,
+        )
+        self._add_shot_ref(ref_id, position="end")
+
+    def _on_add_ref_from_video(self) -> tk.Toplevel | None:
+        if not self.script_data or self.selected_shot_idx is None:
+            return None
+        shot = self.script_data["shots"][self.selected_shot_idx]
+
+        def _on_chosen(
+            saved_path: pathlib.Path, atype: str, remove_bg: bool, pos_choice: str
+        ) -> None:
+            ref_id = self._register_file_as_asset(
+                saved_path,
+                asset_type=atype,
+                remove_bg=remove_bg,
+                copy_to_assets=False,
+            )
+            pos = "first" if "Picture 1" in pos_choice else "end"
+            self._add_shot_ref(ref_id, position=pos)
+
+        return self._open_video_frame_picker(
+            title=f"Trích khung hình Video cho {shot['id']}",
+            default_filename=f"FRAME_{shot['id']}.png",
+            on_selected=_on_chosen,
+            ask_asset_meta=True,
+            show_insert_pos=True,
+        )
+
+    def _on_replace_shot_ref(self, slot_idx: int) -> tk.Toplevel | None:
+        if not self.script_data or self.selected_shot_idx is None:
+            return None
+        shot = self.script_data["shots"][self.selected_shot_idx]
+        refs = shot.get("refs") or []
+        if not (0 <= slot_idx < len(refs)):
+            return None
+
+        dlg = tk.Toplevel(self.root)
+        dlg.title(f"Đổi ảnh cho <Picture {slot_idx + 1}> - {shot['id']}")
+        dlg.geometry("420x210")
+        dlg.transient(self.root)
+        dlg.grab_set()
+        frm = ttk.Frame(dlg, padding=14)
+        frm.pack(fill=tk.BOTH, expand=True)
+
+        ttk.Label(
+            frm,
+            text=f"Chọn nguồn ảnh mới thay thế cho <Picture {slot_idx + 1}> (hiện tại: {refs[slot_idx]}):",
+            wraplength=390,
+        ).pack(anchor=tk.W, pady=(0, 10))
+
+        def _replace_with_asset() -> None:
+            dlg.destroy()
+
+            def _apply(aid: str) -> None:
+                refs[slot_idx] = aid
+                self._refresh_after_ref_change()
+                self.log(f"{shot['id']}: đã đổi <Picture {slot_idx + 1}> -> {aid}")
+
+            self._pick_asset_id_dialog(f"Chọn Asset cho <Picture {slot_idx + 1}>", _apply)
+
+        def _replace_with_file() -> None:
+            dlg.destroy()
+            chosen = filedialog.askopenfilename(
+                title=f"Chọn ảnh cho <Picture {slot_idx + 1}>",
+                filetypes=[("Image files", "*.png *.jpg *.jpeg *.webp *.bmp"), ("All files", "*.*")],
+            )
+            if not chosen:
+                return
+            src = pathlib.Path(chosen)
+            is_char = messagebox.askyesno(
+                "Tách nền ảnh?",
+                f"Ảnh '{src.name}' có cần tự tách nền xám (nhân vật) không?",
+            )
+            aid = self._register_file_as_asset(
+                src,
+                asset_type="character" if is_char else "environment",
+                remove_bg=is_char,
+                copy_to_assets=True,
+            )
+            refs[slot_idx] = aid
+            self._refresh_after_ref_change()
+            self.log(f"{shot['id']}: đã đổi <Picture {slot_idx + 1}> -> {aid}")
+
+        def _replace_with_video() -> None:
+            dlg.destroy()
+
+            def _on_chosen(
+                saved_path: pathlib.Path, atype: str, remove_bg: bool, _pos: str
+            ) -> None:
+                aid = self._register_file_as_asset(
+                    saved_path,
+                    asset_type=atype,
+                    remove_bg=remove_bg,
+                    copy_to_assets=False,
+                )
+                refs[slot_idx] = aid
+                self._refresh_after_ref_change()
+                self.log(f"{shot['id']}: đã đổi <Picture {slot_idx + 1}> -> {aid} (từ video)")
+
+            self._open_video_frame_picker(
+                title=f"Chọn Frame Video cho <Picture {slot_idx + 1}> ({shot['id']})",
+                default_filename=f"FRAME_{shot['id']}_p{slot_idx + 1}.png",
+                on_selected=_on_chosen,
+                ask_asset_meta=True,
+                show_insert_pos=False,
+            )
+
+        ttk.Button(frm, text="1. Chọn từ Asset có sẵn trong dự án", command=_replace_with_asset).pack(
+            fill=tk.X, pady=3
+        )
+        ttk.Button(frm, text="2. Chọn ảnh từ máy tính...", command=_replace_with_file).pack(
+            fill=tk.X, pady=3
+        )
+        ttk.Button(
+            frm, text="3. 🎞 Trích khung hình bất kỳ từ Video...", command=_replace_with_video
+        ).pack(fill=tk.X, pady=3)
+        ttk.Button(frm, text="Hủy", command=dlg.destroy).pack(anchor=tk.E, pady=(8, 0))
+        return dlg
+
+    def import_shots_from_json(
+        self,
+        raw_text: str,
+        insert_mode: str = "end",
+        auto_rename_dup: bool = True,
+        merge_assets: bool = True,
+    ) -> tuple[int, int]:
+        """Parse JSON snippet/bundle and insert shots (and optional new assets) into project."""
+        if not self.script_data:
+            raise RuntimeError("Chưa có kịch bản nào đang mở.")
+
+        new_shots, new_assets = parse_imported_shots(raw_text)
+        assets_added = 0
+        if merge_assets and new_assets:
+            existing_assets = self.script_data["assets"]
+            for aid, ainfo in new_assets.items():
+                if aid not in existing_assets:
+                    existing_assets[aid] = ainfo
+                    assets_added += 1
+
+        shots_list = self.script_data["shots"]
+        existing_ids = {s["id"] for s in shots_list}
+        for s in new_shots:
+            if auto_rename_dup and s["id"] in existing_ids:
+                s["id"] = make_unique_id(s["id"], existing_ids)
+            existing_ids.add(s["id"])
+
+        if insert_mode == "after" and self.selected_shot_idx is not None:
+            ins_idx = self.selected_shot_idx + 1
+        elif insert_mode == "before" and self.selected_shot_idx is not None:
+            ins_idx = self.selected_shot_idx
+        else:
+            ins_idx = len(shots_list)
+
+        for offset, s in enumerate(new_shots):
+            shots_list.insert(ins_idx + offset, s)
+
+        self.selected_shot_idx = ins_idx
+        self.refresh_assets_tree()
+        self.refresh_shots_tree()
+        self._show_shot_details(ins_idx)
+        self.log(
+            f"Đã import {len(new_shots)} cảnh mới"
+            + (f" và {assets_added} asset mới" if assets_added else "")
+            + "."
+        )
+        return len(new_shots), assets_added
+
+    def _on_open_import_shot_dialog(self) -> tk.Toplevel | None:
+        if not self.script_data:
+            messagebox.showinfo("Thông báo", "Chưa mở file kịch bản JSON.")
+            return None
+
+        dlg = tk.Toplevel(self.root)
+        dlg.title("Import cảnh mới từ JSON")
+        dlg.geometry("740x590")
+        dlg.minsize(600, 460)
+        dlg.transient(self.root)
+        dlg.grab_set()
+
+        body = ttk.Frame(dlg, padding=12)
+        body.pack(fill=tk.BOTH, expand=True)
+
+        ttk.Label(
+            body,
+            text=(
+                "Dán đoạn JSON của 1 cảnh, mảng nhiều cảnh [...], hoặc gói {assets, shots} "
+                "(hỗ trợ cả mẫu chuẩn v1.0, mẫu cũ, hoặc khối ```json):"
+            ),
+            wraplength=700,
+        ).pack(anchor=tk.W, pady=(0, 6))
+
+        top_btns = ttk.Frame(body)
+        top_btns.pack(fill=tk.X, pady=(0, 6))
+
+        txt = scrolledtext.ScrolledText(body, height=18, wrap=tk.WORD, font=("Consolas", 9))
+
+        def _load_file() -> None:
+            p = filedialog.askopenfilename(
+                parent=dlg,
+                title="Chọn file JSON chứa cảnh",
+                filetypes=[("JSON files", "*.json"), ("All files", "*.*")],
+            )
+            if p:
+                txt.delete("1.0", tk.END)
+                txt.insert("1.0", pathlib.Path(p).read_text(encoding="utf-8"))
+
+        def _paste_clip() -> None:
+            try:
+                clip = self.root.clipboard_get()
+                txt.delete("1.0", tk.END)
+                txt.insert("1.0", clip)
+            except tk.TclError:
+                pass
+
+        ttk.Button(top_btns, text="📂 Nạp từ file .json...", command=_load_file).pack(
+            side=tk.LEFT, padx=(0, 4)
+        )
+        ttk.Button(top_btns, text="📋 Dán từ Clipboard", command=_paste_clip).pack(
+            side=tk.LEFT, padx=4
+        )
+        ttk.Button(top_btns, text="Xóa ô nhập", command=lambda: txt.delete("1.0", tk.END)).pack(
+            side=tk.LEFT, padx=4
+        )
+
+        txt.pack(fill=tk.BOTH, expand=True, pady=(0, 8))
+
+        opt = ttk.Frame(body)
+        opt.pack(fill=tk.X, pady=(0, 8))
+        ttk.Label(opt, text="Vị trí chèn:").pack(side=tk.LEFT)
+        pos_map = {
+            "Cuối danh sách": "end",
+            "Ngay sau cảnh đang chọn": "after",
+            "Ngay trước cảnh đang chọn": "before",
+        }
+        var_pos = tk.StringVar(value="Cuối danh sách")
+        ttk.Combobox(
+            opt, textvariable=var_pos, values=list(pos_map.keys()), state="readonly", width=26
+        ).pack(side=tk.LEFT, padx=(4, 14))
+
+        var_rename = tk.BooleanVar(value=True)
+        var_merge_assets = tk.BooleanVar(value=True)
+        ttk.Checkbutton(opt, text="Tự đổi mã ID nếu bị trùng", variable=var_rename).pack(
+            side=tk.LEFT, padx=(0, 10)
+        )
+        ttk.Checkbutton(opt, text="Tự thêm asset mới (nếu có)", variable=var_merge_assets).pack(
+            side=tk.LEFT
+        )
+
+        f_actions = ttk.Frame(body)
+        f_actions.pack(fill=tk.X)
+
+        def _do_import() -> None:
+            raw = txt.get("1.0", tk.END)
+            try:
+                n_shots, _n_assets = self.import_shots_from_json(
+                    raw_text=raw,
+                    insert_mode=pos_map.get(var_pos.get(), "end"),
+                    auto_rename_dup=var_rename.get(),
+                    merge_assets=var_merge_assets.get(),
+                )
+                dlg.destroy()
+                messagebox.showinfo(
+                    "Import thành công",
+                    f"Đã thêm {n_shots} cảnh mới vào danh sách.\n"
+                    "(Nhớ bấm 'Lưu JSON' ở thanh trên nếu muốn ghi vào file kịch bản.)",
+                )
+            except Exception as exc:
+                messagebox.showerror("Lỗi JSON", str(exc), parent=dlg)
+
+        ttk.Button(f_actions, text="+ Thêm cảnh vào danh sách", command=_do_import).pack(
+            side=tk.RIGHT, padx=(6, 0)
+        )
+        ttk.Button(f_actions, text="Hủy", command=dlg.destroy).pack(side=tk.RIGHT)
+        return dlg
+
+    def _on_move_shot(self, delta: int) -> bool:
+        if not self.script_data or self.selected_shot_idx is None:
+            return False
+        shots = self.script_data["shots"]
+        idx = self.selected_shot_idx
+        target = idx + delta
+        if not (0 <= idx < len(shots) and 0 <= target < len(shots)):
+            return False
+        shots[idx], shots[target] = shots[target], shots[idx]
+        self.selected_shot_idx = target
+        self.refresh_shots_tree()
+        self._show_shot_details(target)
+        self.log(f"Đã di chuyển cảnh '{shots[target]['id']}' tới vị trí {target + 1}/{len(shots)}.")
+        return True
+
+    def delete_shot_at(self, idx: int) -> bool:
+        if not self.script_data:
+            return False
+        shots = self.script_data["shots"]
+        if not (0 <= idx < len(shots)):
+            return False
+        removed = shots.pop(idx)
+        if not shots:
+            self.selected_shot_idx = None
+        else:
+            self.selected_shot_idx = min(idx, len(shots) - 1)
+        self.refresh_shots_tree()
+        if self.selected_shot_idx is not None:
+            self._show_shot_details(self.selected_shot_idx)
+        else:
+            self._render_shot_ref_strip({"refs": []})
+        self.log(f"Đã xóa cảnh '{removed['id']}' khỏi danh sách.")
+        return True
+
+    def _on_delete_selected_shot(self) -> None:
+        if not self.script_data or self.selected_shot_idx is None:
+            return
+        shot = self.script_data["shots"][self.selected_shot_idx]
+        if messagebox.askyesno(
+            "Xác nhận xóa cảnh",
+            f"Bạn có chắc muốn xóa cảnh '{shot['id']} - {shot.get('title', '')}' khỏi kịch bản?",
+        ):
+            self.delete_shot_at(self.selected_shot_idx)
+
+    # ------------------------------------------------------------------
+    # Video Frame Picker Dialog
+    # ------------------------------------------------------------------
+    def _discover_available_videos(self) -> list[tuple[str, pathlib.Path]]:
+        found: list[tuple[str, pathlib.Path]] = []
+        seen: set[pathlib.Path] = set()
+
+        def _add(label: str, path: pathlib.Path) -> None:
+            if not path.is_file():
+                return
+            rp = path.resolve()
+            if rp in seen:
+                return
+            seen.add(rp)
+            found.append((label, path))
+
+        if self.script_data:
+            for shot in self.script_data.get("shots") or []:
+                sid = shot["id"]
+                out_f = self._get_shot_state(sid).get("output_file")
+                if out_f:
+                    p = pathlib.Path(out_f)
+                    _add(f"{sid} - {shot.get('title', '')} ({p.name})", p)
+
+        video_exts = {".mp4", ".mkv", ".mov", ".webm", ".avi"}
+        for folder in (self._project_output_dir(), self.outputs_dir / "video", self.outputs_dir):
+            if folder.is_dir():
+                for p in sorted(folder.iterdir()):
+                    if p.is_file() and p.suffix.lower() in video_exts:
+                        _add(f"[Output] {p.name}", p)
+        return found
+
+    def _open_video_frame_picker(
+        self,
+        title: str,
+        default_filename: str,
+        on_selected: Callable[[pathlib.Path, str, bool, str], None],
+        ask_asset_meta: bool = True,
+        show_insert_pos: bool = False,
+        initial_video: pathlib.Path | None = None,
+    ) -> tk.Toplevel:
+        dlg = tk.Toplevel(self.root)
+        dlg.title(title)
+        dlg.geometry("780x690")
+        dlg.minsize(680, 580)
+        dlg.transient(self.root)
+        dlg.grab_set()
+
+        discovered = self._discover_available_videos()
+        label_to_path: dict[str, pathlib.Path] = {lbl: p for lbl, p in discovered}
+
+        state_box: dict[str, Any] = {
+            "reader": None,
+            "info": None,
+            "cur_frame": 0,
+            "tk_img": None,
+            "pending_job": None,
+            "user_edited_name": False,
+        }
+
+        body = ttk.Frame(dlg, padding=10)
+        body.pack(fill=tk.BOTH, expand=True)
+
+        # Source video row
+        src_row = ttk.Frame(body)
+        src_row.pack(fill=tk.X, pady=(0, 8))
+        ttk.Label(src_row, text="Nguồn Video:").pack(side=tk.LEFT)
+        var_vid_choice = tk.StringVar(value=discovered[0][0] if discovered else "")
+        cmb_vid = ttk.Combobox(
+            src_row, textvariable=var_vid_choice, values=[lbl for lbl, _ in discovered], width=56
+        )
+        cmb_vid.pack(side=tk.LEFT, padx=4, fill=tk.X, expand=True)
+
+        # Preview area
+        preview_wrap = ttk.Frame(body)
+        preview_wrap.pack(fill=tk.BOTH, expand=True, pady=(0, 6))
+        lbl_preview = tk.Label(
+            preview_wrap,
+            text="Chọn 1 video ở trên (hoặc bấm 'Chọn video từ máy...')\nđể duyệt từng khung hình",
+            bg="#111827",
+            fg="#9ca3af",
+            relief=tk.SUNKEN,
+        )
+        lbl_preview.pack(fill=tk.BOTH, expand=True)
+
+        lbl_info = ttk.Label(body, text="Frame: 0/0 | 0.00s / 0.00s", foreground="#1f2937")
+        lbl_info.pack(anchor=tk.W, pady=(0, 4))
+
+        var_scale = tk.DoubleVar(value=0.0)
+        scale = ttk.Scale(body, from_=0, to=0, orient=tk.HORIZONTAL, variable=var_scale)
+        scale.pack(fill=tk.X, pady=(0, 6))
+
+        step_row = ttk.Frame(body)
+        step_row.pack(fill=tk.X, pady=(0, 8))
+
+        # Bottom save metadata
+        save_frm = ttk.LabelFrame(body, text="Tùy chọn lưu ảnh khung hình", padding=8)
+        save_frm.pack(fill=tk.X, pady=(0, 8))
+
+        r_file = ttk.Frame(save_frm)
+        r_file.pack(fill=tk.X, pady=(0, 6))
+        ttk.Label(r_file, text="Tên file lưu vào assets\\:").pack(side=tk.LEFT)
+        var_fname = tk.StringVar(value=default_filename)
+        ent_fname = ttk.Entry(r_file, textvariable=var_fname, width=40)
+        ent_fname.pack(side=tk.LEFT, padx=6, fill=tk.X, expand=True)
+        ent_fname.bind("<KeyPress>", lambda _e: state_box.__setitem__("user_edited_name", True))
+
+        var_atype = tk.StringVar(value="start_frame")
+        var_rbg = tk.BooleanVar(value=False)
+        var_ins_pos = tk.StringVar(value="Đặt làm <Picture 1>")
+
+        if ask_asset_meta:
+            r_meta = ttk.Frame(save_frm)
+            r_meta.pack(fill=tk.X)
+            ttk.Label(r_meta, text="Loại:").pack(side=tk.LEFT)
+            ttk.Combobox(
+                r_meta,
+                textvariable=var_atype,
+                values=("start_frame", "environment", "character"),
+                state="readonly",
+                width=14,
+            ).pack(side=tk.LEFT, padx=(4, 12))
+            ttk.Checkbutton(
+                r_meta, text="Tách nền xám (nhân vật)", variable=var_rbg
+            ).pack(side=tk.LEFT, padx=(0, 12))
+            if show_insert_pos:
+                ttk.Label(r_meta, text="Vị trí:").pack(side=tk.LEFT)
+                ttk.Combobox(
+                    r_meta,
+                    textvariable=var_ins_pos,
+                    values=("Đặt làm <Picture 1>", "Thêm vào cuối"),
+                    state="readonly",
+                    width=20,
+                ).pack(side=tk.LEFT, padx=4)
+
+        def _close_reader() -> None:
+            if state_box["pending_job"] is not None:
+                try:
+                    dlg.after_cancel(state_box["pending_job"])
+                except Exception:
+                    pass
+                state_box["pending_job"] = None
+            if state_box["reader"] is not None:
+                state_box["reader"].close()
+                state_box["reader"] = None
+
+        def _close_dlg() -> None:
+            _close_reader()
+            dlg.destroy()
+
+        dlg.protocol("WM_DELETE_WINDOW", _close_dlg)
+
+        def _render_frame(frame_idx: int) -> None:
+            reader: VideoFrameReader | None = state_box["reader"]
+            info = state_box["info"]
+            if reader is None or info is None:
+                return
+            max_idx = max(0, info.frame_count - 1)
+            clamped = max(0, min(int(frame_idx), max_idx))
+            state_box["cur_frame"] = clamped
+
+            pil_img = reader.read_frame_pil(clamped)
+            if pil_img is None:
+                return
+            disp = pil_img.copy()
+            disp.thumbnail((520, 320))
+            tk_img = ImageTk.PhotoImage(disp)
+            state_box["tk_img"] = tk_img
+            lbl_preview.configure(image=tk_img, text="")
+
+            cur_sec = clamped / info.fps if info.fps > 0 else 0.0
+            lbl_info.configure(
+                text=(
+                    f"Frame: {clamped} / {max_idx}   |   "
+                    f"Thời gian: {cur_sec:.2f}s / {info.duration_sec:.2f}s   |   "
+                    f"Kích thước: {info.width}x{info.height} ({info.fps:.1f} fps)"
+                )
+            )
+            if ask_asset_meta and not state_box["user_edited_name"]:
+                var_fname.set(f"FRAME_{info.path.stem}_f{clamped}.png")
+
+        def _on_scale_move(_val: str) -> None:
+            if state_box["reader"] is None:
+                return
+            if state_box["pending_job"] is not None:
+                dlg.after_cancel(state_box["pending_job"])
+            target = round(var_scale.get())
+            state_box["pending_job"] = dlg.after(25, lambda f=target: _render_frame(f))
+
+        scale.configure(command=_on_scale_move)
+
+        def _jump(delta_frames: int | None = None, absolute: int | None = None) -> None:
+            info = state_box["info"]
+            if info is None:
+                return
+            max_idx = max(0, info.frame_count - 1)
+            target = absolute if absolute is not None else state_box["cur_frame"] + (delta_frames or 0)
+            target = max(0, min(int(target), max_idx))
+            var_scale.set(float(target))
+            _render_frame(target)
+
+        def _load_video(vpath: pathlib.Path) -> None:
+            _close_reader()
+            try:
+                reader = VideoFrameReader(vpath)
+                info = reader.get_info()
+            except Exception as exc:
+                messagebox.showerror("Lỗi mở video", str(exc), parent=dlg)
+                return
+            state_box["reader"] = reader
+            state_box["info"] = info
+            max_idx = max(0, info.frame_count - 1)
+            scale.configure(from_=0, to=max_idx)
+            var_scale.set(0.0)
+            _render_frame(0)
+
+        def _browse_video() -> None:
+            chosen = filedialog.askopenfilename(
+                parent=dlg,
+                title="Chọn file video từ máy tính",
+                filetypes=[
+                    ("Video files", "*.mp4 *.mkv *.mov *.webm *.avi"),
+                    ("All files", "*.*"),
+                ],
+            )
+            if not chosen:
+                return
+            vp = pathlib.Path(chosen)
+            lbl = f"[Máy tính] {vp.name}"
+            label_to_path[lbl] = vp
+            vals = list(cmb_vid["values"])
+            if lbl not in vals:
+                vals.append(lbl)
+                cmb_vid["values"] = vals
+            var_vid_choice.set(lbl)
+            _load_video(vp)
+
+        def _on_combo_select(_e=None) -> None:
+            lbl = var_vid_choice.get()
+            vp = label_to_path.get(lbl)
+            if vp is None and lbl and pathlib.Path(lbl).is_file():
+                vp = pathlib.Path(lbl)
+            if vp:
+                _load_video(vp)
+
+        cmb_vid.bind("<<ComboboxSelected>>", _on_combo_select)
+        ttk.Button(src_row, text="📂 Chọn video từ máy...", command=_browse_video).pack(
+            side=tk.LEFT, padx=(4, 0)
+        )
+
+        ttk.Button(step_row, text="⏮ Đầu", command=lambda: _jump(absolute=0)).pack(
+            side=tk.LEFT, padx=2
+        )
+        ttk.Button(
+            step_row,
+            text="-1s",
+            command=lambda: _jump(
+                delta_frames=-round((state_box["info"].fps if state_box["info"] else 24))
+            ),
+        ).pack(side=tk.LEFT, padx=2)
+        ttk.Button(step_row, text="-1f", command=lambda: _jump(delta_frames=-1)).pack(
+            side=tk.LEFT, padx=2
+        )
+        ttk.Button(step_row, text="+1f", command=lambda: _jump(delta_frames=1)).pack(
+            side=tk.LEFT, padx=2
+        )
+        ttk.Button(
+            step_row,
+            text="+1s",
+            command=lambda: _jump(
+                delta_frames=round((state_box["info"].fps if state_box["info"] else 24))
+            ),
+        ).pack(side=tk.LEFT, padx=2)
+        ttk.Button(
+            step_row,
+            text="⏭ Cuối",
+            command=lambda: _jump(
+                absolute=(state_box["info"].frame_count - 1) if state_box["info"] else 0
+            ),
+        ).pack(side=tk.LEFT, padx=2)
+
+        btn_row = ttk.Frame(body)
+        btn_row.pack(fill=tk.X)
+
+        def _confirm() -> None:
+            reader: VideoFrameReader | None = state_box["reader"]
+            if reader is None:
+                messagebox.showwarning("Chưa chọn video", "Vui lòng chọn 1 video trước.", parent=dlg)
+                return
+            fname = var_fname.get().strip() or default_filename
+            if not fname.lower().endswith(".png"):
+                fname = f"{pathlib.Path(fname).stem}.png"
+            dest = pathlib.Path(fname)
+            if not dest.is_absolute():
+                dest = self.assets_dir / dest
+            try:
+                reader.save_frame_png(state_box["cur_frame"], dest)
+            except Exception as exc:
+                messagebox.showerror("Lỗi lưu ảnh", str(exc), parent=dlg)
+                return
+            atype = var_atype.get()
+            rbg = bool(var_rbg.get())
+            ins_pos = var_ins_pos.get()
+            _close_dlg()
+            on_selected(dest, atype, rbg, ins_pos)
+
+        ttk.Button(btn_row, text="✓ Chọn khung hình này", command=_confirm).pack(
+            side=tk.RIGHT, padx=(6, 0)
+        )
+        ttk.Button(btn_row, text="Hủy", command=_close_dlg).pack(side=tk.RIGHT)
+
+        if initial_video and initial_video.is_file():
+            lbl = f"[Video] {initial_video.name}"
+            label_to_path[lbl] = initial_video
+            vals = list(cmb_vid["values"])
+            if lbl not in vals:
+                vals.insert(0, lbl)
+                cmb_vid["values"] = vals
+            var_vid_choice.set(lbl)
+            _load_video(initial_video)
+        elif discovered:
+            _load_video(discovered[0][1])
+
+        return dlg
+
+    def _show_shot_details(self, idx: int) -> None:
+        if not self.script_data or not (0 <= idx < len(self.script_data["shots"])):
+            return
+        self.selected_shot_idx = idx
+        shot = self.script_data["shots"][idx]
+
+        self.var_shot_duration.set(str(shot.get("duration", 5)))
+        self._update_shot_frame_hint()
+        self.var_shot_workflow.set(shot.get("workflow", "ref2va"))
+        preset_key = str(shot.get("action_preset") or "default").lower()
+        self.var_shot_preset.set(
+            SHOT_PRESET_LABEL_BY_KEY.get(preset_key, SHOT_PRESET_LABEL_BY_KEY["default"])
+        )
+        st = self._get_shot_state(shot["id"])
+        self.var_shot_seed.set(str(st.get("seed_override", "")))
+
+        prompt = shot.get("prompt") or {}
+        for key, widget in self.prompt_editors.items():
+            widget.delete("1.0", tk.END)
+            widget.insert("1.0", str(prompt.get(key, "")))
+
+        self._render_shot_ref_strip(shot)
+        self._refresh_shot_ref_video_ui(shot)
+
+    def _refresh_shot_ref_video_ui(self, shot: dict[str, Any]) -> None:
+        vids = list(shot.get("ref_videos") or [])
+        self.var_shot_ref_video_audio.set(bool(shot.get("ref_video_audio", False)))
+        if not vids:
+            self.var_shot_ref_video.set("Chưa gắn video mẫu (<Video 1>)")
+            return
+        vp = resolve_asset_path(vids[0], self.assets_dir, self._project_id())
+        if vp.is_file():
+            self.var_shot_ref_video.set(f"<Video 1>: {vp.name} (✓ sẵn sàng)")
+        else:
+            self.var_shot_ref_video.set(f"<Video 1>: {vids[0]} (✗ thiếu file)")
+
+    def _set_shot_ref_video(self, video_path: pathlib.Path) -> None:
+        if not self.script_data or self.selected_shot_idx is None:
+            return
+        shot = self.script_data["shots"][self.selected_shot_idx]
+        try:
+            stored = str(video_path.relative_to(self.assets_dir))
+        except ValueError:
+            stored = str(video_path)
+        shot["ref_videos"] = [stored]
+        self._refresh_shot_ref_video_ui(shot)
+        self.log(f"{shot['id']}: đã gắn video tham chiếu chuyển động <Video 1> -> {video_path.name}")
+
+    def _clear_shot_ref_video(self) -> None:
+        if not self.script_data or self.selected_shot_idx is None:
+            return
+        shot = self.script_data["shots"][self.selected_shot_idx]
+        shot.pop("ref_videos", None)
+        shot.pop("ref_video_audio", None)
+        self._refresh_shot_ref_video_ui(shot)
+        self.log(f"{shot['id']}: đã bỏ video tham chiếu chuyển động (<Video 1>).")
+
+    def _on_toggle_shot_ref_video_audio(self) -> None:
+        if not self.script_data or self.selected_shot_idx is None:
+            return
+        shot = self.script_data["shots"][self.selected_shot_idx]
+        shot["ref_video_audio"] = bool(self.var_shot_ref_video_audio.get())
+
+    def _on_pick_shot_ref_video(self) -> None:
+        if not self.script_data or self.selected_shot_idx is None:
+            return
+        chosen = filedialog.askopenfilename(
+            title="Chọn video mẫu chuyển động võ thuật/hành động (<Video 1>)",
+            filetypes=[
+                ("Video files", "*.mp4 *.mkv *.mov *.webm *.avi"),
+                ("All files", "*.*"),
+            ],
+        )
+        if chosen:
+            self._set_shot_ref_video(pathlib.Path(chosen))
+
+    def _on_insert_video_ref_prompt(self) -> None:
+        if not self.script_data or self.selected_shot_idx is None:
+            return
+        detail_box = self.prompt_editors.get("detail")
+        if detail_box is None:
+            return
+        cur = detail_box.get("1.0", tk.END).strip()
+        hint = (
+            "Follow the exact martial arts choreography, strike timing, body momentum, "
+            "and dynamic camera tracking of <Video 1>, transferring the combat motion cleanly "
+            "to the subjects while preserving all character identities and outfits from the picture references.\n\n"
+        )
+        if "<Video 1>" not in cur:
+            detail_box.delete("1.0", tk.END)
+            detail_box.insert("1.0", hint + cur)
+            self._on_save_shot_edit()
+
+    def set_shot_action_preset(self, idx: int, preset_key: str) -> None:
+        if not self.script_data or not (0 <= idx < len(self.script_data["shots"])):
+            return
+        shot = self.script_data["shots"][idx]
+        key = str(preset_key or "default").strip().lower()
+        if key in SHOT_PRESET_LABEL_BY_KEY and key != "default":
+            shot["action_preset"] = key
+        else:
+            key = "default"
+            shot.pop("action_preset", None)
+        if self.selected_shot_idx == idx:
+            self.var_shot_preset.set(SHOT_PRESET_LABEL_BY_KEY[key])
+        self.refresh_shots_tree()
+        self.log(f"{shot['id']}: chế độ cảnh -> {SHOT_PRESET_LABEL_BY_KEY[key]}")
+
+    def _on_shot_preset_changed(self, _event=None) -> None:
+        if self.selected_shot_idx is None:
+            return
+        key = SHOT_PRESET_KEY_BY_LABEL.get(self.var_shot_preset.get(), "default")
+        self.set_shot_action_preset(self.selected_shot_idx, key)
+
+    def _on_save_shot_edit(self) -> None:
+        if not self.script_data or self.selected_shot_idx is None:
+            return
+        shot = self.script_data["shots"][self.selected_shot_idx]
+        try:
+            dur = float(self.var_shot_duration.get())
+            if dur <= 0:
+                raise ValueError
+            shot["duration"] = dur
+        except ValueError:
+            messagebox.showerror("Lỗi", "Thời lượng phải là số dương.")
+            return
+
+        shot["workflow"] = self.var_shot_workflow.get()
+        preset_key = SHOT_PRESET_KEY_BY_LABEL.get(self.var_shot_preset.get(), "default")
+        if preset_key != "default":
+            shot["action_preset"] = preset_key
+        else:
+            shot.pop("action_preset", None)
+        if shot.get("ref_videos"):
+            shot["ref_video_audio"] = bool(self.var_shot_ref_video_audio.get())
+        for key, widget in self.prompt_editors.items():
+            shot["prompt"][key] = widget.get("1.0", tk.END).strip()
+
+        seed_txt = self.var_shot_seed.get().strip()
+        st = self._get_shot_state(shot["id"])
+        if seed_txt:
+            st["seed_override"] = seed_txt
+        else:
+            st.pop("seed_override", None)
+        self._save_state()
+
+        self.refresh_shots_tree()
+        self.log(f"Đã lưu thay đổi cảnh {shot['id']} (nhớ bấm 'Lưu JSON' nếu muốn ghi ra file).")
+
+    def _on_preview_full_prompt(self) -> None:
+        if not self.script_data or self.selected_shot_idx is None:
+            return
+        self._on_save_shot_edit()
+        shot = self.script_data["shots"][self.selected_shot_idx]
+        full_text = compile_h3_prompt(shot, self.script_data["project"])
+        win = tk.Toplevel(self.root)
+        win.title(f"Prompt đầy đủ - {shot['id']}")
+        win.geometry("760x620")
+        txt = scrolledtext.ScrolledText(win, wrap=tk.WORD, font=("Consolas", 9))
+        txt.pack(fill=tk.BOTH, expand=True, padx=8, pady=8)
+        txt.insert("1.0", full_text)
+        txt.configure(state=tk.DISABLED)
+
+    def _on_open_selected_video(self) -> None:
+        if not self.script_data or self.selected_shot_idx is None:
+            return
+        shot = self.script_data["shots"][self.selected_shot_idx]
+        st = self._get_shot_state(shot["id"])
+        out_file = st.get("output_file")
+        if not out_file or not pathlib.Path(out_file).is_file():
+            messagebox.showinfo("Thông báo", f"Cảnh {shot['id']} chưa có file video.")
+            return
+        os.startfile(str(out_file))
+
+    def _on_reset_shot_status(self) -> None:
+        if not self.script_data or self.selected_shot_idx is None:
+            return
+        shot = self.script_data["shots"][self.selected_shot_idx]
+        st = self._get_shot_state(shot["id"])
+        st["status"] = "pending"
+        st.pop("error", None)
+        self._save_state()
+        self.refresh_shots_tree()
+        self.log(f"Đã đặt lại trạng thái {shot['id']} về 'Chờ render'.")
+
+    # ------------------------------------------------------------------
+    # Top-Bar File & Connection Actions
+    # ------------------------------------------------------------------
+    def _on_browse_script(self) -> None:
+        chosen = filedialog.askopenfilename(
+            title="Chọn file kịch bản JSON",
+            initialdir=str(PROJECT_ROOT / "kich-ban"),
+            filetypes=[("JSON files", "*.json"), ("All files", "*.*")],
+        )
+        if chosen:
+            self.load_script_file(pathlib.Path(chosen))
+
+    def _on_save_script(self) -> None:
+        if not self.script_data:
+            return
+        target = self.script_path
+        if target is None:
+            chosen = filedialog.asksaveasfilename(
+                defaultextension=".json", filetypes=[("JSON files", "*.json")]
+            )
+            if not chosen:
+                return
+            target = pathlib.Path(chosen)
+        save_script(target, self.script_data)
+        self.script_path = target
+        self.var_script.set(str(target))
+        self.log(f"Đã lưu file kịch bản: {target}")
+
+    def _on_browse_assets_dir(self) -> None:
+        chosen = filedialog.askdirectory(title="Chọn thư mục chứa ảnh tham chiếu")
+        if chosen:
+            self.assets_dir = pathlib.Path(chosen)
+            self.var_assets_dir.set(str(self.assets_dir))
+            self.refresh_assets_tree()
+            if self.selected_shot_idx is not None:
+                self._show_shot_details(self.selected_shot_idx)
+            self.log(f"Đổi thư mục Assets -> {self.assets_dir}")
+
+    def _on_validate(self) -> None:
+        if not self.script_data:
+            messagebox.showinfo("Thông báo", "Chưa mở file kịch bản JSON.")
+            return
+        report = validate_project(self.script_data, self.assets_dir)
+        lines: list[str] = []
+        if report["ok"]:
+            lines.append("✓ Kịch bản hợp lệ, đủ toàn bộ file tham chiếu!")
+        else:
+            lines.append(f"✗ Phát hiện {len(report['errors'])} lỗi:")
+            lines.extend("  - " + e for e in report["errors"])
+        if report["warnings"]:
+            lines.append("")
+            lines.append(f"⚠ {len(report['warnings'])} cảnh báo:")
+            lines.extend("  - " + w for w in report["warnings"])
+
+        msg = "\n".join(lines)
+        self.log(msg.replace("\n", " | "))
+        if report["ok"]:
+            messagebox.showinfo("Kiểm tra kịch bản", msg)
+        else:
+            messagebox.showwarning("Kiểm tra kịch bản", msg)
+
+    # ------------------------------------------------------------------
+    # Multi-Profile Connection & GPU Pool UI Actions
+    # ------------------------------------------------------------------
+    def _profile_display_label(self, p: ConnectionProfile) -> str:
+        return f"{p.id} - {p.name}"
+
+    def _quick_selected_profile_id(self) -> str | None:
+        raw = self.var_quick_profile.get().strip()
+        if raw:
+            return raw.split(" - ", 1)[0].strip()
+        return self.selected_profile_id
+
+    def refresh_profiles_ui(self) -> None:
+        profiles = self.profile_mgr.list_profiles()
+        quick_opts = [self._profile_display_label(p) for p in profiles]
+        self.cmb_quick_profile["values"] = quick_opts
+
+        if not self.selected_profile_id or not self.profile_mgr.get_profile(self.selected_profile_id):
+            self.selected_profile_id = profiles[0].id if profiles else None
+
+        if self.selected_profile_id:
+            sel_p = self.profile_mgr.get_profile(self.selected_profile_id)
+            if sel_p:
+                self.var_quick_profile.set(self._profile_display_label(sel_p))
+                if self._last_synced_profile_id != self.selected_profile_id:
+                    self._last_synced_profile_id = self.selected_profile_id
+                    self.var_quick_gpu.set(sel_p.gpu_choice)
+                    self.var_tab_gpu.set(sel_p.gpu_choice)
+
+        for iid in self.tree_profiles.get_children():
+            self.tree_profiles.delete(iid)
+
+        status_map = {
+            "offline": "⚪ Offline",
+            "connecting": "🟡 Đang mở...",
+            "ready": "🟢 Sẵn sàng",
+            "busy": "🔵 Đang chạy",
+            "stopping": "🟠 Đang tắt...",
+            "error": "🔴 Lỗi",
+        }
+        merged_loras: list[str] = []
+        for p in profiles:
+            rt = self.profile_mgr.get_runtime(p.id)
+            if p.kind == "custom_url":
+                auth_txt = "URL trực tiếp"
+            elif p.kind == "colab_default":
+                auth_txt = "Colab mặc định"
+            else:
+                ok_auth = self.profile_mgr.is_authenticated(p.id)
+                auth_txt = (p.email or "Đã đăng nhập") if ok_auth else "Chưa đăng nhập"
+
+            gpu_real = f"{rt.gpu_name} ({rt.vram_gb}GB)" if rt.gpu_name else "-"
+            task_txt = rt.current_task or (rt.last_error[:35] if rt.status == "error" else "-")
+            self.tree_profiles.insert(
+                "",
+                tk.END,
+                iid=p.id,
+                values=(
+                    p.id,
+                    p.name,
+                    auth_txt,
+                    p.gpu_choice,
+                    status_map.get(rt.status, rt.status),
+                    gpu_real,
+                    rt.url or p.custom_url or "-",
+                    task_txt,
+                ),
+            )
+            if rt.caps and rt.caps.available_loras:
+                for ln in rt.caps.available_loras:
+                    if ln not in merged_loras:
+                        merged_loras.append(ln)
+
+        if self.selected_profile_id and self.tree_profiles.exists(self.selected_profile_id):
+            self.tree_profiles.selection_set(self.selected_profile_id)
+
+        if merged_loras:
+            lora_opts = ["Không dùng", "Tự động (H3_COMBAT_V3)"]
+            for ln in merged_loras:
+                if ln not in lora_opts:
+                    lora_opts.append(ln)
+            self.cmb_action_lora["values"] = lora_opts
+
+        sel_rt = (
+            self.profile_mgr.get_runtime(self.selected_profile_id)
+            if self.selected_profile_id
+            else None
+        )
+        sel_connecting = bool(sel_rt and sel_rt.status == "connecting")
+        self.btn_cancel_gpu.configure(state=tk.NORMAL if sel_connecting else tk.DISABLED)
+        self.btn_quick_stop.configure(text="✖ Hủy chờ GPU" if sel_connecting else "⏹ Tắt GPU")
+
+        counts = self.pool.summary_counts()
+        active_n = counts["ready"] + counts["busy"]
+        if active_n > 0:
+            self.var_pool_summary.set(
+                f"🟢 {active_n} GPU hoạt động ({counts['ready']} rảnh, {counts['busy']} bận)"
+            )
+            self.lbl_conn.configure(foreground="#15803d")
+        elif counts["connecting"] > 0:
+            conn_rts = [
+                rt for rt in self.profile_mgr.list_runtimes() if rt.status == "connecting"
+            ]
+            if len(conn_rts) == 1 and conn_rts[0].current_task:
+                self.var_pool_summary.set(f"🟡 {conn_rts[0].profile_id}: {conn_rts[0].current_task}")
+            else:
+                self.var_pool_summary.set(f"🟡 Đang mở/chờ {counts['connecting']} phiên GPU...")
+            self.lbl_conn.configure(foreground="#b45309")
+        else:
+            self.var_pool_summary.set("⚪ Chưa có GPU kết nối")
+            self.lbl_conn.configure(foreground="#4b5563")
+
+    def _schedule_refresh_profiles(self) -> None:
+        if threading.current_thread() is threading.main_thread():
+            self.refresh_profiles_ui()
+        else:
+            self.root.after(0, self.refresh_profiles_ui)
+
+    def _on_select_profile(self, _event=None) -> None:
+        sel = self.tree_profiles.selection()
+        if not sel:
+            return
+        pid = sel[0]
+        self.selected_profile_id = pid
+        self._last_synced_profile_id = pid
+        p = self.profile_mgr.get_profile(pid)
+        if p:
+            self.var_quick_profile.set(self._profile_display_label(p))
+            self.var_quick_gpu.set(p.gpu_choice)
+            self.var_tab_gpu.set(p.gpu_choice)
+        rt = self.profile_mgr.get_runtime(pid)
+        is_conn = rt.status == "connecting"
+        self.btn_cancel_gpu.configure(state=tk.NORMAL if is_conn else tk.DISABLED)
+        self.btn_quick_stop.configure(text="✖ Hủy chờ GPU" if is_conn else "⏹ Tắt GPU")
+
+    def _on_quick_profile_selected(self, _event=None) -> None:
+        pid = self._quick_selected_profile_id()
+        if not pid:
+            return
+        self.selected_profile_id = pid
+        self._last_synced_profile_id = pid
+        p = self.profile_mgr.get_profile(pid)
+        if p:
+            self.var_quick_gpu.set(p.gpu_choice)
+            self.var_tab_gpu.set(p.gpu_choice)
+            if self.tree_profiles.exists(pid):
+                self.tree_profiles.selection_set(pid)
+        rt = self.profile_mgr.get_runtime(pid)
+        is_conn = rt.status == "connecting"
+        self.btn_cancel_gpu.configure(state=tk.NORMAL if is_conn else tk.DISABLED)
+        self.btn_quick_stop.configure(text="✖ Hủy chờ GPU" if is_conn else "⏹ Tắt GPU")
+
+    def _on_open_create_profile_dialog(self, edit_profile_id: str | None = None) -> tk.Toplevel:
+        existing = self.profile_mgr.get_profile(edit_profile_id) if edit_profile_id else None
+        is_edit = existing is not None
+
+        dlg = tk.Toplevel(self.root)
+        dlg.title("Sửa Profile" if is_edit else "Tạo Profile kết nối mới")
+        dlg.geometry("470x310")
+        dlg.transient(self.root)
+        dlg.grab_set()
+
+        frm = ttk.Frame(dlg, padding=14)
+        frm.pack(fill=tk.BOTH, expand=True)
+
+        ttk.Label(frm, text="Tên hiển thị Profile:").pack(anchor=tk.W)
+        var_name = tk.StringVar(value=existing.name if existing else "Tài khoản Colab mới")
+        ttk.Entry(frm, textvariable=var_name, width=48).pack(fill=tk.X, pady=(2, 8))
+
+        ttk.Label(frm, text="Loại kết nối:").pack(anchor=tk.W)
+        kind_labels = {
+            "colab_adc": "Google Colab riêng (OAuth độc lập)",
+            "custom_url": "ComfyUI URL trực tiếp (Local / LAN / Tunnel có sẵn)",
+            "colab_default": "Google Colab mặc định (colab-cli global)",
+        }
+        cur_kind_lbl = kind_labels.get(existing.kind if existing else "colab_adc", kind_labels["colab_adc"])
+        var_kind = tk.StringVar(value=cur_kind_lbl)
+        cmb_kind = ttk.Combobox(
+            frm,
+            textvariable=var_kind,
+            values=[kind_labels["colab_adc"], kind_labels["custom_url"]],
+            state="disabled" if is_edit else "readonly",
+            width=46,
+        )
+        cmb_kind.pack(fill=tk.X, pady=(2, 8))
+
+        row_g = ttk.Frame(frm)
+        row_g.pack(fill=tk.X, pady=(0, 8))
+        ttk.Label(row_g, text="GPU ưu tiên:").pack(side=tk.LEFT)
+        var_gpu = tk.StringVar(value=existing.gpu_choice if existing else "AUTO")
+        ttk.Combobox(
+            row_g, textvariable=var_gpu, values=GPU_TIERS, state="readonly", width=10
+        ).pack(side=tk.LEFT, padx=(6, 16))
+        ttk.Label(row_g, text="Cổng SSH local:").pack(side=tk.LEFT)
+        var_port = tk.StringVar(value=str(existing.preferred_port if existing else 8190))
+        ttk.Entry(row_g, textvariable=var_port, width=8).pack(side=tk.LEFT, padx=6)
+
+        ttk.Label(frm, text="Custom URL (chỉ dùng nếu chọn 'ComfyUI URL trực tiếp'):").pack(
+            anchor=tk.W
+        )
+        var_curl = tk.StringVar(value=existing.custom_url if existing else "http://127.0.0.1:8188")
+        ttk.Entry(frm, textvariable=var_curl, width=48).pack(fill=tk.X, pady=(2, 12))
+
+        btns = ttk.Frame(frm)
+        btns.pack(fill=tk.X)
+
+        def _save() -> None:
+            try:
+                port_val = int(var_port.get().strip())
+            except ValueError:
+                messagebox.showerror("Lỗi", "Cổng phải là số nguyên.", parent=dlg)
+                return
+
+            kind_val = "colab_adc"
+            for k, lbl in kind_labels.items():
+                if lbl == var_kind.get():
+                    kind_val = k
+                    break
+
+            if is_edit and existing:
+                self.profile_mgr.update_profile(
+                    existing.id,
+                    name=var_name.get(),
+                    gpu_choice=var_gpu.get(),
+                    custom_url=var_curl.get(),
+                    preferred_port=port_val,
+                )
+                self.log(f"Đã cập nhật profile '{existing.id}'.")
+            else:
+                created = self.profile_mgr.add_profile(
+                    name=var_name.get(),
+                    kind=kind_val,
+                    gpu_choice=var_gpu.get(),
+                    custom_url=var_curl.get(),
+                    preferred_port=port_val,
+                )
+                self.selected_profile_id = created.id
+                self.log(f"Đã tạo profile mới '{created.id}' ({created.name}).")
+
+            dlg.destroy()
+            self.refresh_profiles_ui()
+
+        ttk.Button(btns, text="💾 Lưu Profile", command=_save).pack(side=tk.RIGHT, padx=(6, 0))
+        ttk.Button(btns, text="Hủy", command=dlg.destroy).pack(side=tk.RIGHT)
+        return dlg
+
+    def _on_open_edit_profile_dialog(self) -> tk.Toplevel | None:
+        if not self.selected_profile_id:
+            messagebox.showinfo("Thông báo", "Hãy chọn 1 profile trong bảng trước.")
+            return None
+        return self._on_open_create_profile_dialog(edit_profile_id=self.selected_profile_id)
+
+    def _on_delete_selected_profile(self) -> None:
+        if not self.selected_profile_id:
+            return
+        if self.selected_profile_id == "acc1":
+            messagebox.showwarning("Không thể xóa", "Không thể xóa Profile mặc định 'acc1'.")
+            return
+        p = self.profile_mgr.get_profile(self.selected_profile_id)
+        if not p:
+            return
+        if messagebox.askyesno(
+            "Xác nhận xóa Profile",
+            f"Bạn có chắc muốn xóa profile '{p.id} - {p.name}' khỏi danh sách?",
+        ):
+            self.profile_mgr.delete_profile(p.id)
+            self.selected_profile_id = "acc1"
+            self.refresh_profiles_ui()
+            self.log(f"Đã xóa profile '{p.id}'.")
+
+    def _on_open_oauth_dialog(self) -> tk.Toplevel | None:
+        pid = self.selected_profile_id
+        if not pid:
+            messagebox.showinfo("Thông báo", "Hãy chọn 1 profile trước.")
+            return None
+        p = self.profile_mgr.get_profile(pid)
+        if not p:
+            return None
+        if p.kind != "colab_adc":
+            messagebox.showinfo(
+                "Thông báo",
+                "Chỉ profile loại 'Google Colab riêng (OAuth độc lập)' mới dùng đăng nhập riêng tại đây.\n"
+                "(Profile acc1 dùng đăng nhập mặc định từ Setup-FirstTime.bat).",
+            )
+            return None
+
+        try:
+            proc, _cred_path, email_path = self.profile_mgr.start_oauth_login_process(pid)
+        except Exception as exc:
+            messagebox.showerror("Lỗi khởi tạo đăng nhập", str(exc))
+            return None
+
+        dlg = tk.Toplevel(self.root)
+        dlg.title(f"Đăng nhập Google cho {p.id} ({p.name})")
+        dlg.geometry("660x320")
+        dlg.transient(self.root)
+        dlg.grab_set()
+
+        frm = ttk.Frame(dlg, padding=12)
+        frm.pack(fill=tk.BOTH, expand=True)
+
+        ttk.Label(
+            frm,
+            text=(
+                "1. Mở link xác thực Google bên dưới (nên dùng cửa sổ Ẩn danh hoặc đúng profile Chrome của tài khoản này).\n"
+                "2. Đăng nhập & cấp quyền, rồi dán mã Authorization Code vào ô bên dưới."
+            ),
+            wraplength=630,
+        ).pack(anchor=tk.W, pady=(0, 8))
+
+        var_auth_url = tk.StringVar(value="Đang lấy link đăng nhập Google...")
+        ttk.Entry(frm, textvariable=var_auth_url, state="readonly", width=82).pack(
+            fill=tk.X, pady=(0, 6)
+        )
+
+        ubtn = ttk.Frame(frm)
+        ubtn.pack(fill=tk.X, pady=(0, 10))
+        ttk.Button(
+            ubtn,
+            text="🌐 Mở link trên trình duyệt",
+            command=lambda: webbrowser.open(var_auth_url.get())
+            if var_auth_url.get().startswith("http")
+            else None,
+        ).pack(side=tk.LEFT, padx=(0, 6))
+        ttk.Button(
+            ubtn,
+            text="📋 Copy link",
+            command=lambda: (
+                self.root.clipboard_clear(),
+                self.root.clipboard_append(var_auth_url.get()),
+            ),
+        ).pack(side=tk.LEFT)
+
+        ttk.Label(frm, text="Mã xác thực (Authorization Code):").pack(anchor=tk.W)
+        var_code = tk.StringVar()
+        ttk.Entry(frm, textvariable=var_code, width=82).pack(fill=tk.X, pady=(2, 8))
+        var_oauth_st = tk.StringVar(value="Đang chờ link OAuth...")
+        ttk.Label(frm, textvariable=var_oauth_st, foreground="#1d4ed8").pack(anchor=tk.W)
+
+        def _cleanup_proc() -> None:
+            if proc.poll() is None:
+                try:
+                    proc.terminate()
+                except Exception:
+                    pass
+
+        def _close() -> None:
+            _cleanup_proc()
+            dlg.destroy()
+
+        dlg.protocol("WM_DELETE_WINDOW", _close)
+
+        def _read_stdout() -> None:
+            assert proc.stdout is not None
+            for line in proc.stdout:
+                txt = line.strip()
+                if txt.startswith("https://"):
+                    self.root.after(
+                        0,
+                        lambda u=txt: (
+                            var_auth_url.set(u),
+                            var_oauth_st.set("Đã có link. Hãy mở link, đăng nhập và dán mã vào đây."),
+                        ),
+                    )
+                elif "[OK]" in txt:
+                    email = ""
+                    if email_path.is_file():
+                        email = email_path.read_text(encoding="utf-8", errors="ignore").strip()
+                    self.profile_mgr.update_profile(pid, email=email)
+                    self.root.after(
+                        0,
+                        lambda em=email: (
+                            self.refresh_profiles_ui(),
+                            self.log(f"[{pid}] Đăng nhập Google thành công ({em or 'OK'})."),
+                            dlg.destroy(),
+                            messagebox.showinfo("Đăng nhập thành công", f"Đã xác thực {pid}: {em or 'OK'}"),
+                        ),
+                    )
+                    return
+                elif "[LOI]" in txt:
+                    self.root.after(0, lambda m=txt: var_oauth_st.set(m))
+
+        threading.Thread(target=_read_stdout, daemon=True).start()
+
+        def _submit_code() -> None:
+            code = var_code.get().strip()
+            if not code:
+                messagebox.showwarning("Thiếu mã", "Hãy dán mã xác thực từ Google.", parent=dlg)
+                return
+            if proc.stdin and proc.poll() is None:
+                var_oauth_st.set("Đang xác thực mã với Google...")
+                proc.stdin.write(code + "\n")
+                proc.stdin.flush()
+
+        act = ttk.Frame(frm)
+        act.pack(fill=tk.X, pady=(8, 0))
+        ttk.Button(act, text="✓ Xác thực", command=_submit_code).pack(side=tk.RIGHT, padx=(6, 0))
+        ttk.Button(act, text="Hủy", command=_close).pack(side=tk.RIGHT)
+        return dlg
+
+    def _start_profile_worker(self, pid: str, gpu_choice: str) -> None:
+        rt = self.profile_mgr.get_runtime(pid)
+        if rt.status == "connecting":
+            self.log(f"[{pid}] Đang trong quá trình kết nối ({rt.current_task or '...'})...")
+            return
+
+        def _worker() -> None:
+            try:
+                res_rt = self.profile_mgr.start_and_connect(
+                    pid,
+                    gpu_choice=gpu_choice,
+                    on_log=lambda msg: self.log(msg),
+                    retry_on_no_gpu=True,
+                    retry_interval_sec=10.0,
+                    on_status_change=self._schedule_refresh_profiles,
+                )
+                self.pool.notify_change()
+                self._schedule_refresh_profiles()
+                if res_rt.connect_attempts > 1:
+                    self.notifier.notify_complete(
+                        title=f"Đã xin & kết nối GPU thành công ({pid})",
+                        details=(
+                            f"GPU: {res_rt.gpu_name} ({res_rt.vram_gb} GB)\n"
+                            f"URL: {res_rt.url}\n"
+                            f"Số lần thử: {res_rt.connect_attempts}"
+                        ),
+                        project_name=self._project_display_name(),
+                        on_log=self.log,
+                    )
+            except InterruptedError:
+                self._schedule_refresh_profiles()
+                self.log(f"[{pid}] Đã hủy chờ kết nối GPU theo yêu cầu.")
+            except Exception as exc:
+                self._schedule_refresh_profiles()
+                self.log(f"[{pid}] Lỗi kết nối GPU: {exc}")
+                self.notifier.notify_error(
+                    title=f"Lỗi kết nối GPU ({pid})",
+                    error_msg=str(exc),
+                    details=f"Profile: {pid} | GPU chọn: {gpu_choice}",
+                    project_name=self._project_display_name(),
+                    on_log=self.log,
+                )
+                self.root.after(
+                    0, lambda err=str(exc): messagebox.showerror(f"Lỗi kết nối {pid}", err)
+                )
+
+        self.refresh_profiles_ui()
+        threading.Thread(target=_worker, daemon=True).start()
+        self.root.after(100, self.refresh_profiles_ui)
+
+    def _cancel_profile_connect(self, pid: str) -> None:
+        if self.profile_mgr.cancel_connect(pid):
+            rt = self.profile_mgr.get_runtime(pid)
+            rt.current_task = "Đang hủy chờ GPU..."
+            self.log(f"[{pid}] Đã gửi yêu cầu hủy chờ kết nối GPU.")
+            self.refresh_profiles_ui()
+
+    def _on_cancel_selected_profile_connect(self) -> None:
+        if not self.selected_profile_id:
+            return
+        self._cancel_profile_connect(self.selected_profile_id)
+
+    def _on_start_selected_profile(self) -> None:
+        if not self.selected_profile_id:
+            messagebox.showinfo("Thông báo", "Hãy chọn 1 profile trước.")
+            return
+        self._start_profile_worker(self.selected_profile_id, self.var_tab_gpu.get())
+
+    def _on_quick_start_gpu(self) -> None:
+        pid = self._quick_selected_profile_id()
+        if not pid:
+            messagebox.showinfo("Thông báo", "Hãy chọn 1 profile trước.")
+            return
+        self._start_profile_worker(pid, self.var_quick_gpu.get())
+
+    def _on_quick_connect_all(self, silent: bool = False) -> None:
+        def _worker() -> None:
+            ok_count = 0
+            for p in self.profile_mgr.list_profiles():
+                rt = self.profile_mgr.get_runtime(p.id)
+                if rt.status in ("ready", "busy"):
+                    ok_count += 1
+                    continue
+                try:
+                    self.profile_mgr.attach_existing(
+                        p.id, on_log=lambda msg: self.log(msg)
+                    )
+                    ok_count += 1
+                except Exception:
+                    pass
+            self.pool.notify_change()
+            self._schedule_refresh_profiles()
+            if not silent:
+                if ok_count == 0:
+                    self.log("Quét kết nối nhanh: chưa có phiên ComfyUI nào đang chạy sẵn.")
+                else:
+                    self.log(f"Quét kết nối nhanh: đã kết nối {ok_count} phiên ComfyUI sẵn sàng.")
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def _disconnect_profile_async(self, pid: str, stop_gpu: bool) -> None:
+        p = self.profile_mgr.get_profile(pid)
+        if not p:
+            return
+        rt = self.profile_mgr.get_runtime(pid)
+        if rt.status == "connecting":
+            self._cancel_profile_connect(pid)
+            return
+        if rt.status == "busy":
+            messagebox.showwarning(
+                "Profile đang bận",
+                f"Profile '{pid}' đang chạy tác vụ ({rt.current_task}). Hãy bấm 'Dừng' trước khi tắt GPU.",
+            )
+            return
+        if stop_gpu and p.kind != "custom_url":
+            if not messagebox.askyesno(
+                "Xác nhận TẮT GPU Colab",
+                f"Bạn có chắc muốn ngắt kết nối và TẮT hẳn GPU Colab của '{p.id} - {p.name}'?\n"
+                "(Phiên Colab sẽ dừng tính Compute Units.)",
+            ):
+                return
+
+        def _worker() -> None:
+            self.profile_mgr.disconnect(pid, stop_colab_gpu=stop_gpu, on_log=self.log)
+            self.pool.notify_change()
+            self._schedule_refresh_profiles()
+
+        threading.Thread(target=_worker, daemon=True).start()
+        self.root.after(100, self.refresh_profiles_ui)
+
+    def _on_disconnect_selected_profile(self, stop_gpu: bool) -> None:
+        if not self.selected_profile_id:
+            return
+        self._disconnect_profile_async(self.selected_profile_id, stop_gpu=stop_gpu)
+
+    def _on_quick_stop_gpu(self) -> None:
+        pid = self._quick_selected_profile_id()
+        if not pid:
+            return
+        rt = self.profile_mgr.get_runtime(pid)
+        if rt.status == "connecting":
+            self._cancel_profile_connect(pid)
+            return
+        self._disconnect_profile_async(pid, stop_gpu=True)
+
+    def _on_open_profile_web(self) -> None:
+        if not self.selected_profile_id:
+            return
+        rt = self.profile_mgr.get_runtime(self.selected_profile_id)
+        if not rt.url:
+            messagebox.showinfo("Thông báo", "Profile này chưa kết nối tới URL ComfyUI nào.")
+            return
+        webbrowser.open(rt.url)
+
+    # ------------------------------------------------------------------
+    # Worker Execution (Render Video / Generate Missing Assets)
+    # ------------------------------------------------------------------
+    def _on_stop(self) -> None:
+        if not self.is_running:
+            return
+        self.cancel_event.set()
+        self.log("Đang gửi lệnh dừng tới tất cả các GPU đang chạy...")
+        for rt in self.profile_mgr.list_runtimes():
+            if rt.status == "busy" and rt.client is not None:
+                threading.Thread(target=rt.client.interrupt, daemon=True).start()
+
+    def _on_run_all(self) -> None:
+        if not self.script_data:
+            messagebox.showinfo("Thông báo", "Chưa mở file kịch bản JSON.")
+            return
+        if self.is_running:
+            return
+        overwrite = self.var_overwrite_done.get()
+        indices = []
+        for idx, shot in enumerate(self.script_data["shots"]):
+            st = self._get_shot_state(shot["id"])
+            out_file = st.get("output_file") or ""
+            is_done = st.get("status") == "done" and out_file and pathlib.Path(out_file).is_file()
+            if overwrite or not is_done:
+                indices.append(idx)
+
+        if not indices:
+            messagebox.showinfo(
+                "Thông báo",
+                "Tất cả các cảnh đều đã render xong. Bật 'Render lại cả các cảnh đã xong' nếu muốn chạy lại.",
+            )
+            return
+        self._start_render_worker(indices, force_new_seed=False)
+
+    def _on_run_selected_shot(self) -> None:
+        if not self.script_data or self.selected_shot_idx is None:
+            messagebox.showinfo("Thông báo", "Hãy chọn 1 cảnh trong Tab 3 trước.")
+            return
+        if self.is_running:
+            return
+        self._on_save_shot_edit()
+        self._start_render_worker([self.selected_shot_idx], force_new_seed=False)
+
+    def _on_rerender_new_seed(self) -> None:
+        if not self.script_data or self.selected_shot_idx is None:
+            return
+        if self.is_running:
+            return
+        self.var_shot_seed.set("")
+        self._on_save_shot_edit()
+        self._start_render_worker([self.selected_shot_idx], force_new_seed=True)
+
+    def _resolve_and_upload_refs(
+        self,
+        shot: dict[str, Any],
+        shot_idx: int,
+        client: ComfyClient,
+        worker_tag: str = "",
+    ) -> list[dict[str, Any]]:
+        project_id = self._project_id()
+        assets = self.script_data["assets"]
+        shots = self.script_data["shots"]
+        subfolder = f"h3_batch/{project_id}"
+        uploaded: list[dict[str, Any]] = []
+
+        for r_pos, ref_id in enumerate(shot.get("refs") or [], start=1):
+            if ref_id == "@PREV_LAST_FRAME":
+                if shot_idx == 0:
+                    raise RuntimeError(f"{shot['id']}: Không thể dùng @PREV_LAST_FRAME ở cảnh đầu tiên.")
+                prev_shot = shots[shot_idx - 1]
+                prev_out = self._get_shot_state(prev_shot["id"]).get("output_file")
+                if not prev_out or not pathlib.Path(prev_out).is_file():
+                    raise RuntimeError(
+                        f"{shot['id']}: Chưa có video của cảnh trước ({prev_shot['id']}) để lấy frame cuối."
+                    )
+                last_png = self._project_output_dir() / f"_lastframe_{prev_shot['id']}.png"
+                ok, msg = extract_last_frame(pathlib.Path(prev_out), last_png)
+                if not ok:
+                    raise RuntimeError(msg)
+                remote_path = client.upload_image(last_png, subfolder=subfolder)
+                uploaded.append(
+                    {
+                        "ref_id": ref_id,
+                        "remote_path": remote_path,
+                        "type": "start_frame",
+                        "remove_bg": False,
+                    }
+                )
+                continue
+
+            info = assets.get(ref_id)
+            if not info:
+                raise RuntimeError(f"{shot['id']}: Không tìm thấy asset '{ref_id}'.")
+            local_path = resolve_asset_path(info.get("file", ""), self.assets_dir, project_id)
+            if not local_path.is_file():
+                raise FileNotFoundError(
+                    f"Thiếu file tham chiếu cho <Picture {r_pos}> ({ref_id}): {local_path}"
+                )
+            remote_path = client.upload_image(local_path, subfolder=subfolder)
+            uploaded.append(
+                {
+                    "ref_id": ref_id,
+                    "remote_path": remote_path,
+                    "type": info.get("type", "environment"),
+                    "remove_bg": bool(info.get("remove_bg", False)),
+                }
+            )
+            self.log(
+                f"{worker_tag}  <Picture {r_pos}> {ref_id} -> {remote_path} "
+                f"({'Tách nền xám' if info.get('remove_bg') else 'Giữ nguyên nền'})"
+            )
+        return uploaded
+
+    def _start_render_worker(self, shot_indices: list[int], force_new_seed: bool) -> None:
+        counts = self.pool.summary_counts()
+        if counts["ready"] == 0 and counts["busy"] == 0 and counts["connecting"] == 0:
+            messagebox.showwarning(
+                "Chưa có kết nối GPU",
+                "Chưa có phiên ComfyUI nào đang kết nối.\n"
+                "Hãy mở GPU hoặc bấm 'Kết nối nhanh' ở thanh trên hoặc Tab 1 trước khi render.",
+            )
+            return
+
+        settings = self._current_render_settings()
+        self.cancel_event.clear()
+        self._set_running_ui(True)
+
+        shots_list = self.script_data["shots"]
+        batch_shot_ids = {shots_list[i]["id"] for i in shot_indices}
+        jobs: list[PoolJob] = []
+        for s_idx in shot_indices:
+            sh = shots_list[s_idx]
+            dep_id: str | None = None
+            if "@PREV_LAST_FRAME" in (sh.get("refs") or []) and s_idx > 0:
+                prev_id = shots_list[s_idx - 1]["id"]
+                if prev_id in batch_shot_ids:
+                    dep_id = prev_id
+            jobs.append(PoolJob(job_id=sh["id"], payload=s_idx, depends_on=dep_id))
+
+        total = len(jobs)
+        done_counter = {"n": 0}
+        cnt_lock = threading.Lock()
+
+        def _run_shot_job(job: PoolJob, rt: ProfileRuntime) -> pathlib.Path:
+            assert rt.client is not None and rt.caps is not None
+            client = rt.client
+            caps = rt.caps
+            s_idx = int(job.payload)
+            shot = self.script_data["shots"][s_idx]
+            sid = shot["id"]
+            wtag = f"[{rt.profile_id}] "
+            client_id = uuid.uuid4().hex
+
+            with self._state_lock:
+                st = self._get_shot_state(sid)
+                st["status"] = "running"
+                st["worker_id"] = rt.profile_id
+                st.pop("error", None)
+            self.root.after(0, self.refresh_shots_tree)
+
+            self.log(f"{wtag}Bắt đầu render {sid}: {shot['title']}")
+            uploaded_refs = self._resolve_and_upload_refs(shot, s_idx, client, worker_tag=wtag)
+
+            uploaded_ref_videos: list[dict[str, Any]] = []
+            proj_id = self._project_id()
+            include_vid_audio = bool(shot.get("ref_video_audio", False))
+            for v_idx, v_str in enumerate(shot.get("ref_videos") or [], start=1):
+                v_path = resolve_asset_path(v_str, self.assets_dir, proj_id)
+                if not v_path.is_file():
+                    raise FileNotFoundError(
+                        f"Thiếu video mẫu <Video {v_idx}> cho {sid}: {v_path}"
+                    )
+                remote_vid = client.upload_video(v_path, prefix=f"h3_refvid_{proj_id}")
+                uploaded_ref_videos.append(
+                    {"remote_file": remote_vid, "include_audio": include_vid_audio}
+                )
+                self.log(f"{wtag}  <Video {v_idx}> -> {remote_vid}")
+
+            with self._state_lock:
+                seed_override = st.get("seed_override")
+            seed_val = None
+            if not force_new_seed and seed_override:
+                try:
+                    seed_val = int(seed_override)
+                except ValueError:
+                    seed_val = None
+            if seed_val is None:
+                seed_val = random.randint(1, 2**48 - 1)
+
+            shot_settings = resolve_shot_render_settings(settings, shot)
+            preset_key = str(shot.get("action_preset") or "default").lower()
+            if preset_key != "default":
+                self.log(
+                    f"{wtag}  Chế độ riêng: {SHOT_PRESET_LABEL_BY_KEY.get(preset_key, preset_key)}"
+                )
+
+            graph = build_shot_workflow(
+                shot=shot,
+                project=self.script_data["project"],
+                uploaded_refs=uploaded_refs,
+                caps=caps,
+                settings=shot_settings,
+                seed=seed_val,
+                uploaded_ref_videos=uploaded_ref_videos,
+            )
+
+            w, h = compute_resolution(
+                self.script_data["project"].get("aspect_ratio", "9:16"),
+                shot_settings.megapixels,
+            )
+            frames = snap_h3_frames(shot["duration"])
+            self.log(
+                f"{wtag}  Gửi workflow {shot['workflow']} ({w}x{h}, {frames} frames, seed={seed_val})..."
+            )
+            prompt_id = client.queue_prompt(graph, client_id=client_id)
+
+            def _on_prog(val: int, max_v: int, node: str) -> None:
+                if max_v > 0:
+                    rt.current_task = f"{sid} ({val}/{max_v})"
+                    with cnt_lock:
+                        cur_done = done_counter["n"]
+                    self._set_progress(
+                        (cur_done / total) * 100.0,
+                        f"Đang chạy ({cur_done}/{total} xong) | {rt.profile_id}: {sid} {val}/{max_v}",
+                    )
+
+            outputs = client.wait_for_prompt(
+                prompt_id=prompt_id,
+                client_id=client_id,
+                on_progress=_on_prog,
+                cancel_event=self.cancel_event,
+            )
+            video_out = next(
+                (
+                    o
+                    for o in outputs
+                    if str(o.get("filename", "")).lower().endswith(
+                        (".mp4", ".webm", ".mkv", ".mov")
+                    )
+                ),
+                outputs[0] if outputs else None,
+            )
+            if not video_out:
+                raise RuntimeError(f"ComfyUI không trả về file video cho {sid}.")
+
+            ext = pathlib.Path(video_out["filename"]).suffix or ".mp4"
+            dest_video = self._project_output_dir() / f"{sid}{ext}"
+            client.download_file(video_out, dest_video)
+
+            with self._state_lock:
+                st["status"] = "done"
+                st["output_file"] = str(dest_video)
+                st["last_seed"] = seed_val
+                st["worker_id"] = rt.profile_id
+                st["updated_at"] = datetime.datetime.now().isoformat(timespec="seconds")
+            self._save_state()
+            return dest_video
+
+        def _on_done(job: PoolJob, rt: ProfileRuntime, dest_video: pathlib.Path) -> None:
+            with cnt_lock:
+                done_counter["n"] += 1
+                cur_done = done_counter["n"]
+            self._set_progress((cur_done / total) * 100.0, f"Hoàn thành {cur_done}/{total} cảnh")
+            self.root.after(0, self.refresh_shots_tree)
+            self.log(f"[OK - {rt.profile_id}] Đã lưu video {job.job_id} -> {dest_video}")
+
+        def _on_err(job: PoolJob, rt: ProfileRuntime | None, exc: Exception) -> None:
+            wname = rt.profile_id if rt else "pool"
+            with self._state_lock:
+                st = self._get_shot_state(job.job_id)
+                st["status"] = "error"
+                st["error"] = str(exc)
+            self._save_state()
+            self.root.after(0, self.refresh_shots_tree)
+            self.log(f"[Lỗi - {wname}] {job.job_id}: {exc}")
+
+        def _batch_coordinator() -> None:
+            t0 = time.monotonic()
+            try:
+                self._set_progress(0.0, f"Đang điều phối {total} cảnh tới các GPU rảnh...")
+                summary = self.pool.run_batch_parallel(
+                    jobs=jobs,
+                    run_fn=_run_shot_job,
+                    cancel_event=self.cancel_event,
+                    on_job_done=_on_done,
+                    on_job_error=_on_err,
+                    on_worker_change=self._schedule_refresh_profiles,
+                )
+                elapsed = self._format_elapsed(time.monotonic() - t0)
+                if self.cancel_event.is_set():
+                    self._mark_running_shots_pending()
+                    self._set_progress(0.0, "Đã dừng")
+                    self.log("Đã dừng hàng đợi render.")
+                elif summary["failed"]:
+                    self._set_progress(100.0, f"Xong {len(summary['completed'])}/{total} (có lỗi)")
+                    first_err = next(iter(summary["failed"].values()))
+                    err_lines = [
+                        f"• {sid}: {err}"
+                        for sid, err in list(summary["failed"].items())[:5]
+                    ]
+                    if len(summary["failed"]) > 5:
+                        err_lines.append(f"... và {len(summary['failed']) - 5} cảnh khác.")
+                    self.notifier.notify_error(
+                        title=f"Render video gặp lỗi ({len(summary['failed'])}/{total} cảnh)",
+                        error_msg="\n".join(err_lines),
+                        details=(
+                            f"Đã xong: {len(summary['completed'])}/{total} cảnh\n"
+                            f"Thời gian chạy: {elapsed}"
+                        ),
+                        project_name=self._project_display_name(),
+                        on_log=self.log,
+                    )
+                    self.root.after(
+                        0,
+                        lambda err=first_err, n=len(summary["failed"]): messagebox.showwarning(
+                            "Hoàn tất có lỗi", f"{n} cảnh bị lỗi. Lỗi đầu tiên:\n{err}"
+                        ),
+                    )
+                else:
+                    self._set_progress(100.0, f"Hoàn thành {total}/{total} cảnh!")
+                    self.log("Đã hoàn tất toàn bộ hàng đợi render.")
+                    shot_list_str = ", ".join(summary["completed"]) if summary["completed"] else "-"
+                    self.notifier.notify_complete(
+                        title=f"Hoàn thành render {len(summary['completed'])}/{total} cảnh",
+                        details=(
+                            f"Danh sách cảnh: {shot_list_str}\n"
+                            f"Thời gian chạy: {elapsed}\n"
+                            f"Thư mục output: {self._project_output_dir()}"
+                        ),
+                        project_name=self._project_display_name(),
+                        on_log=self.log,
+                    )
+            except Exception as exc:
+                elapsed = self._format_elapsed(time.monotonic() - t0)
+                self._mark_running_shots_error(str(exc))
+                self._set_progress(0.0, "Gặp lỗi dừng batch")
+                self.log(f"[Lỗi Batch Render] {exc}")
+                self.notifier.notify_error(
+                    title="Dừng Batch Render vì lỗi hệ thống",
+                    error_msg=str(exc),
+                    details=f"Thời gian chạy: {elapsed}",
+                    project_name=self._project_display_name(),
+                    on_log=self.log,
+                )
+                self.root.after(
+                    0, lambda err=str(exc): messagebox.showerror("Lỗi Render Video", err)
+                )
+            finally:
+                self._schedule_refresh_profiles()
+                self.root.after(0, lambda: self._set_running_ui(False))
+
+        threading.Thread(target=_batch_coordinator, daemon=True).start()
+
+    def _mark_running_shots_pending(self) -> None:
+        for st in self.render_state.values():
+            if st.get("status") == "running":
+                st["status"] = "pending"
+        self._save_state()
+        self.root.after(0, self.refresh_shots_tree)
+
+    def _mark_running_shots_error(self, err: str) -> None:
+        for st in self.render_state.values():
+            if st.get("status") == "running":
+                st["status"] = "error"
+                st["error"] = err
+        self._save_state()
+        self.root.after(0, self.refresh_shots_tree)
+
+    def _on_generate_selected_asset(self) -> None:
+        if not self.script_data or not self.selected_asset_id:
+            return
+        self._on_save_asset_edit()
+        self._start_asset_gen_worker([self.selected_asset_id])
+
+    def _parse_edit_ref_spec(self, spec: str) -> tuple[str, pathlib.Path | None]:
+        """Resolve an edit_refs entry ('ASSET_ID (file)', 'ASSET_ID', or path) to (stored_id, local_path)."""
+        raw = str(spec or "").strip()
+        if not raw:
+            return "", None
+        assets = (self.script_data or {}).get("assets") or {}
+        pid = self._project_id()
+
+        cand_id = raw.split(" (", 1)[0].strip() if " (" in raw else raw
+        if cand_id in assets:
+            p = resolve_asset_path(assets[cand_id].get("file", ""), self.assets_dir, pid)
+            return cand_id, p
+
+        p = pathlib.Path(raw)
+        if not p.is_absolute():
+            p = resolve_asset_path(raw, self.assets_dir, pid)
+        return raw, p
+
+    def _on_open_edit_image_dialog(self) -> tk.Toplevel | None:
+        if not self.script_data or not self.selected_asset_id:
+            messagebox.showinfo("Thông báo", "Hãy chọn 1 asset trong danh sách bên trái trước.")
+            return None
+        if self.is_running:
+            messagebox.showinfo("Thông báo", "Đang có tiến trình chạy, vui lòng đợi xong.")
+            return None
+
+        self._on_save_asset_edit()
+        ref_id = self.selected_asset_id
+        info = self.script_data["assets"][ref_id]
+        pid = self._project_id()
+        assets = self.script_data["assets"]
+
+        asset_choices: list[str] = []
+        for aid, ainfo in assets.items():
+            if aid == ref_id:
+                continue
+            afile = ainfo.get("file", "")
+            ap = resolve_asset_path(afile, self.assets_dir, pid)
+            tag = "✓" if ap.is_file() else "✗"
+            asset_choices.append(f"{aid} ({afile}) [{tag}]")
+
+        dlg = tk.Toplevel(self.root)
+        dlg.title(f"Tạo ảnh bằng Edit Image — {ref_id}")
+        dlg.geometry("740x620")
+        dlg.minsize(640, 520)
+        dlg.transient(self.root)
+        dlg.grab_set()
+
+        body = ttk.Frame(dlg, padding=12)
+        body.pack(fill=tk.BOTH, expand=True)
+
+        ttk.Label(
+            body,
+            text=(
+                f"Đích xuất: {ref_id} -> {info.get('file') or (ref_id + '.png')}\n"
+                "Chọn ảnh nguồn (<Picture 1> bắt buộc, ví dụ ảnh nhân vật gốc để giữ khuôn mặt) "
+                "và nhập lệnh chỉnh sửa (ví dụ đổi trang phục)."
+            ),
+            wraplength=700,
+            foreground="#1f2937",
+        ).pack(anchor=tk.W, pady=(0, 10))
+
+        refs_frame = ttk.LabelFrame(body, text="Ảnh nguồn tham chiếu", padding=8)
+        refs_frame.pack(fill=tk.X, pady=(0, 10))
+
+        saved_refs = list(info.get("edit_refs") or [])
+        slot_vars: list[tk.StringVar] = []
+        slot_status_lbls: list[ttk.Label] = []
+
+        def _refresh_slot_status(slot_idx: int) -> None:
+            val = slot_vars[slot_idx].get().strip()
+            if not val:
+                slot_status_lbls[slot_idx].configure(text="Trống", foreground="#6b7280")
+                return
+            _, resolved = self._parse_edit_ref_spec(val)
+            if resolved and resolved.is_file():
+                slot_status_lbls[slot_idx].configure(text="✓ Có file", foreground="#15803d")
+            else:
+                slot_status_lbls[slot_idx].configure(text="✗ Thiếu file", foreground="#dc2626")
+
+        def _browse_slot(slot_idx: int) -> None:
+            chosen = filedialog.askopenfilename(
+                parent=dlg,
+                title=f"Chọn ảnh nguồn cho <Picture {slot_idx + 1}>",
+                filetypes=[("Image files", "*.png *.jpg *.jpeg *.webp *.bmp"), ("All files", "*.*")],
+            )
+            if chosen:
+                slot_vars[slot_idx].set(chosen)
+                _refresh_slot_status(slot_idx)
+
+        def _clear_slot(slot_idx: int) -> None:
+            slot_vars[slot_idx].set("")
+            _refresh_slot_status(slot_idx)
+
+        for idx in range(3):
+            row = ttk.Frame(refs_frame)
+            row.pack(fill=tk.X, pady=3)
+            label_txt = f"<Picture {idx + 1}>" + (" (*)" if idx == 0 else " (tùy chọn)")
+            ttk.Label(row, text=label_txt, width=18).pack(side=tk.LEFT)
+
+            initial_val = ""
+            if idx < len(saved_refs):
+                s_ref = saved_refs[idx]
+                if s_ref in assets:
+                    afile = assets[s_ref].get("file", "")
+                    ap = resolve_asset_path(afile, self.assets_dir, pid)
+                    initial_val = f"{s_ref} ({afile}) [{'✓' if ap.is_file() else '✗'}]"
+                else:
+                    initial_val = s_ref
+
+            var = tk.StringVar(value=initial_val)
+            slot_vars.append(var)
+
+            cmb = ttk.Combobox(row, textvariable=var, values=asset_choices, width=44)
+            cmb.pack(side=tk.LEFT, padx=4, fill=tk.X, expand=True)
+            cmb.bind("<<ComboboxSelected>>", lambda _e, i=idx: _refresh_slot_status(i))
+            var.trace_add("write", lambda *_a, i=idx: _refresh_slot_status(i))
+
+            ttk.Button(row, text="Chọn file...", command=lambda i=idx: _browse_slot(i)).pack(
+                side=tk.LEFT, padx=2
+            )
+            ttk.Button(row, text="Xóa", width=5, command=lambda i=idx: _clear_slot(i)).pack(
+                side=tk.LEFT, padx=2
+            )
+            st_lbl = ttk.Label(row, text="Trống", width=11)
+            st_lbl.pack(side=tk.LEFT, padx=(4, 0))
+            slot_status_lbls.append(st_lbl)
+            _refresh_slot_status(idx)
+
+        prompt_hdr = ttk.Frame(body)
+        prompt_hdr.pack(fill=tk.X, pady=(0, 4))
+        ttk.Label(
+            prompt_hdr,
+            text="Prompt chỉnh sửa (nhắc <Picture 1>, <Picture 2>... theo đúng slot ở trên):",
+        ).pack(side=tk.LEFT)
+
+        txt_edit_prompt = scrolledtext.ScrolledText(
+            body, height=10, wrap=tk.WORD, font=("Segoe UI", 9)
+        )
+        txt_edit_prompt.pack(fill=tk.BOTH, expand=True, pady=(0, 8))
+        if info.get("gen_prompt"):
+            txt_edit_prompt.insert("1.0", str(info["gen_prompt"]))
+
+        def _insert_outfit_template() -> None:
+            cur = txt_edit_prompt.get("1.0", tk.END).strip()
+            prefix = (
+                "Keep the exact face, identity, age, and hair of the person in <Picture 1>. "
+                "Change their outfit to "
+            )
+            if "<Picture 1>" not in cur:
+                txt_edit_prompt.delete("1.0", tk.END)
+                txt_edit_prompt.insert("1.0", prefix + cur)
+
+        ttk.Button(
+            prompt_hdr, text="+ Chèn mẫu đổi trang phục", command=_insert_outfit_template
+        ).pack(side=tk.RIGHT)
+
+        opt_row = ttk.Frame(body)
+        opt_row.pack(fill=tk.X, pady=(0, 10))
+        ttk.Label(opt_row, text="Kích thước xuất:").pack(side=tk.LEFT)
+        var_size_mode = tk.StringVar(value="match_source")
+        cmb_size = ttk.Combobox(
+            opt_row,
+            textvariable=var_size_mode,
+            values=("match_source", "project_ratio"),
+            state="readonly",
+            width=16,
+        )
+        cmb_size.pack(side=tk.LEFT, padx=(4, 10))
+        ttk.Label(
+            opt_row,
+            text="(match_source = giữ tỷ lệ <Picture 1> | project_ratio = theo tỷ lệ dự án 4MP)",
+            foreground="#4b5563",
+        ).pack(side=tk.LEFT)
+
+        opt_row2 = ttk.Frame(body)
+        opt_row2.pack(fill=tk.X, pady=(0, 10))
+        ttk.Label(opt_row2, text="Seed (trống = ngẫu nhiên):").pack(side=tk.LEFT)
+        var_edit_seed = tk.StringVar(value="")
+        ttk.Entry(opt_row2, textvariable=var_edit_seed, width=18).pack(side=tk.LEFT, padx=(4, 16))
+        var_save_meta = tk.BooleanVar(value=True)
+        ttk.Checkbutton(
+            opt_row2,
+            text="Lưu prompt & ảnh nguồn (edit_refs) vào asset trong kịch bản",
+            variable=var_save_meta,
+        ).pack(side=tk.LEFT)
+
+        btn_row = ttk.Frame(body)
+        btn_row.pack(fill=tk.X)
+
+        def _submit() -> None:
+            source_paths: list[pathlib.Path] = []
+            stored_refs: list[str] = []
+            for idx, v in enumerate(slot_vars):
+                raw = v.get().strip()
+                if not raw:
+                    if idx == 0:
+                        messagebox.showwarning(
+                            "Thiếu ảnh nguồn",
+                            "Vui lòng chọn ít nhất ảnh nguồn <Picture 1>.",
+                            parent=dlg,
+                        )
+                        return
+                    continue
+                stored_id, resolved = self._parse_edit_ref_spec(raw)
+                if not resolved or not resolved.is_file():
+                    messagebox.showerror(
+                        "Không tìm thấy file",
+                        f"Ảnh nguồn <Picture {idx + 1}> không tồn tại:\n{resolved or raw}",
+                        parent=dlg,
+                    )
+                    return
+                source_paths.append(resolved)
+                stored_refs.append(stored_id)
+
+            prompt_text = txt_edit_prompt.get("1.0", tk.END).strip()
+            if not prompt_text:
+                messagebox.showwarning(
+                    "Thiếu prompt", "Vui lòng nhập prompt mô tả chỉnh sửa.", parent=dlg
+                )
+                return
+
+            seed_val: int | None = None
+            seed_raw = var_edit_seed.get().strip()
+            if seed_raw:
+                try:
+                    seed_val = int(seed_raw)
+                except ValueError:
+                    messagebox.showerror("Seed không hợp lệ", "Seed phải là số nguyên.", parent=dlg)
+                    return
+
+            if var_save_meta.get():
+                info["gen_prompt"] = prompt_text
+                info["edit_refs"] = stored_refs
+                self.txt_asset_gen_prompt.delete("1.0", tk.END)
+                self.txt_asset_gen_prompt.insert("1.0", prompt_text)
+                self.refresh_assets_tree()
+
+            use_proj_ratio = var_size_mode.get() == "project_ratio"
+            dlg.destroy()
+            self._start_asset_edit_worker(
+                ref_id=ref_id,
+                source_paths=source_paths,
+                prompt_text=prompt_text,
+                use_project_ratio=use_proj_ratio,
+                seed_override=seed_val,
+            )
+
+        ttk.Button(
+            btn_row,
+            text="▶ Bắt đầu tạo ảnh (Edit Image)",
+            command=_submit,
+        ).pack(side=tk.RIGHT, padx=(6, 0))
+        ttk.Button(btn_row, text="Hủy", command=dlg.destroy).pack(side=tk.RIGHT)
+        return dlg
+
+    def _start_asset_edit_worker(
+        self,
+        ref_id: str,
+        source_paths: list[pathlib.Path],
+        prompt_text: str,
+        use_project_ratio: bool,
+        seed_override: int | None,
+    ) -> None:
+        if self.is_running:
+            return
+        self.cancel_event.clear()
+        self._set_running_ui(True)
+
+        def _worker() -> None:
+            rt: ProfileRuntime | None = None
+            try:
+                rt = self.pool.acquire_idle_worker(
+                    preferred_profile_id=self._quick_selected_profile_id(),
+                    timeout=0.0,
+                    cancel_event=self.cancel_event,
+                    task_label=f"EditImage {ref_id}",
+                )
+                self._schedule_refresh_profiles()
+                assert rt.client is not None and rt.caps is not None
+                client, caps = rt.client, rt.caps
+                client_id = uuid.uuid4().hex
+                aspect_ratio = (
+                    self.script_data["project"].get("aspect_ratio", "9:16")
+                    if use_project_ratio
+                    else None
+                )
+                subfolder = f"h3_edit_refs/{self._project_id()}"
+
+                self.log(
+                    f"[{rt.profile_id}] Đang tạo ảnh '{ref_id}' bằng MiniMax H3 Image Edit ({len(source_paths)} ảnh nguồn)..."
+                )
+                self._set_progress(10.0, f"Upload ảnh nguồn cho {ref_id}...")
+                uploaded_paths: list[str] = []
+                for idx, p in enumerate(source_paths, start=1):
+                    if self.cancel_event.is_set():
+                        raise InterruptedError("Đã dừng.")
+                    rp = client.upload_image(p, subfolder=subfolder)
+                    uploaded_paths.append(rp)
+                    self.log(f"[{rt.profile_id}]   <Picture {idx}> -> {rp}")
+
+                seed = seed_override if seed_override is not None else random.randint(1, 2**48 - 1)
+                graph = build_image_edit_workflow(
+                    prompt_text=prompt_text,
+                    uploaded_image_paths=uploaded_paths,
+                    caps=caps,
+                    filename_prefix=f"h3_assets/{ref_id}_edit",
+                    seed=seed,
+                    aspect_ratio=aspect_ratio,
+                    megapixels=4.0,
+                )
+
+                self._set_progress(35.0, f"[{rt.profile_id}] Đang chạy Edit Image cho {ref_id}...")
+                pid = client.queue_prompt(graph, client_id=client_id)
+
+                def _on_prog(val: int, max_v: int, node: str) -> None:
+                    if max_v > 0:
+                        self._set_progress(
+                            35.0 + (val / max_v) * 60.0,
+                            f"[{rt.profile_id}] Edit Image {ref_id}: bước {val}/{max_v}",
+                        )
+
+                outputs = client.wait_for_prompt(
+                    prompt_id=pid,
+                    client_id=client_id,
+                    on_progress=_on_prog,
+                    cancel_event=self.cancel_event,
+                )
+                img_out = outputs[0] if outputs else None
+                if not img_out:
+                    raise RuntimeError(f"Không nhận được ảnh cho {ref_id}.")
+
+                info = self.script_data["assets"][ref_id]
+                fname = info.get("file") or f"{ref_id}.png"
+                dest = self.assets_dir / fname
+                client.download_file(img_out, dest)
+                self.log(f"[OK - {rt.profile_id}] Đã lưu ảnh Edit Image -> {dest}")
+                self._set_progress(100.0, f"Hoàn tất Edit Image: {ref_id}")
+                self.notifier.notify_complete(
+                    title=f"Edit Image xong: {ref_id}",
+                    details=f"GPU: {rt.profile_id}\nFile: {dest}",
+                    project_name=self._project_display_name(),
+                    on_log=self.log,
+                )
+
+                self.root.after(0, self.refresh_assets_tree)
+                if self.selected_asset_id:
+                    self.root.after(0, lambda: self._show_asset_details(self.selected_asset_id))
+                if self.selected_shot_idx is not None:
+                    self.root.after(0, lambda: self._show_shot_details(self.selected_shot_idx))
+            except InterruptedError as exc:
+                self.log(f"[Đã dừng] {exc}")
+                self._set_progress(0.0, "Đã dừng")
+            except Exception as exc:
+                self.log(f"[Lỗi Edit Image] {exc}")
+                self._set_progress(0.0, "Gặp lỗi")
+                self.notifier.notify_error(
+                    title=f"Lỗi Edit Image: {ref_id}",
+                    error_msg=str(exc),
+                    project_name=self._project_display_name(),
+                    on_log=self.log,
+                )
+                self.root.after(0, lambda err=str(exc): messagebox.showerror("Lỗi Edit Image", err))
+            finally:
+                if rt is not None:
+                    self.pool.release_worker(rt.profile_id, new_status="ready")
+                    self._schedule_refresh_profiles()
+                self.root.after(0, lambda: self._set_running_ui(False))
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def _on_generate_all_missing_assets(self) -> None:
+        if not self.script_data:
+            return
+        pid = self._project_id()
+        targets = []
+        for ref_id, info in self.script_data["assets"].items():
+            p = resolve_asset_path(info.get("file", ""), self.assets_dir, pid)
+            if not p.is_file() and info.get("gen_prompt"):
+                targets.append(ref_id)
+        if not targets:
+            messagebox.showinfo(
+                "Thông báo", "Không có asset nào bị thiếu file mà có sẵn gen_prompt."
+            )
+            return
+        self._start_asset_gen_worker(targets)
+
+    def _start_asset_gen_worker(self, ref_ids: list[str]) -> None:
+        if self.is_running:
+            return
+        counts = self.pool.summary_counts()
+        if counts["ready"] == 0 and counts["busy"] == 0 and counts["connecting"] == 0:
+            messagebox.showwarning(
+                "Chưa có kết nối GPU",
+                "Chưa có phiên ComfyUI nào đang kết nối.\nHãy mở GPU hoặc bấm 'Kết nối nhanh' ở Tab 1 trước.",
+            )
+            return
+
+        self.cancel_event.clear()
+        self._set_running_ui(True)
+        aspect_ratio = self.script_data["project"].get("aspect_ratio", "9:16")
+        jobs = [PoolJob(job_id=rid, payload=rid) for rid in ref_ids]
+        total = len(jobs)
+        done_cnt = {"n": 0}
+        cnt_lock = threading.Lock()
+
+        def _run_asset_job(job: PoolJob, rt: ProfileRuntime) -> pathlib.Path | None:
+            assert rt.client is not None and rt.caps is not None
+            client, caps = rt.client, rt.caps
+            ref_id = str(job.payload)
+            info = self.script_data["assets"][ref_id]
+            gp = str(info.get("gen_prompt", "")).strip()
+            if not gp:
+                self.log(f"[{rt.profile_id}] [Bỏ qua] {ref_id} không có gen_prompt.")
+                return None
+
+            edit_refs = list(info.get("edit_refs") or [])
+            resolved_edit_paths: list[pathlib.Path] = []
+            for er in edit_refs:
+                _, ep = self._parse_edit_ref_spec(er)
+                if ep and ep.is_file():
+                    resolved_edit_paths.append(ep)
+
+            seed = random.randint(1, 2**48 - 1)
+            client_id = uuid.uuid4().hex
+            if edit_refs and len(resolved_edit_paths) == len(edit_refs):
+                self.log(
+                    f"[{rt.profile_id}] Đang tạo ảnh '{ref_id}' bằng MiniMax H3 Image Edit..."
+                )
+                sub = f"h3_edit_refs/{self._project_id()}"
+                uploaded_paths = [
+                    client.upload_image(ep, subfolder=sub) for ep in resolved_edit_paths
+                ]
+                graph = build_image_edit_workflow(
+                    prompt_text=gp,
+                    uploaded_image_paths=uploaded_paths,
+                    caps=caps,
+                    filename_prefix=f"h3_assets/{ref_id}_edit",
+                    seed=seed,
+                    aspect_ratio=None,
+                    megapixels=4.0,
+                )
+            else:
+                self.log(
+                    f"[{rt.profile_id}] Đang tạo ảnh '{ref_id}' bằng MiniMax H3 Image (T2I)..."
+                )
+                graph = build_image_t2i_workflow(
+                    prompt_text=gp,
+                    aspect_ratio=aspect_ratio,
+                    caps=caps,
+                    filename_prefix=f"h3_assets/{ref_id}",
+                    seed=seed,
+                    megapixels=4.0,
+                )
+
+            pid = client.queue_prompt(graph, client_id=client_id)
+            outputs = client.wait_for_prompt(
+                prompt_id=pid,
+                client_id=client_id,
+                cancel_event=self.cancel_event,
+            )
+            img_out = outputs[0] if outputs else None
+            if not img_out:
+                raise RuntimeError(f"Không nhận được ảnh cho {ref_id}.")
+
+            fname = info.get("file") or f"{ref_id}.png"
+            dest = self.assets_dir / fname
+            client.download_file(img_out, dest)
+            return dest
+
+        def _on_done(job: PoolJob, rt: ProfileRuntime, dest: pathlib.Path | None) -> None:
+            with cnt_lock:
+                done_cnt["n"] += 1
+                cur = done_cnt["n"]
+            self._set_progress((cur / total) * 100.0, f"Tạo ảnh {cur}/{total}")
+            if dest is not None:
+                self.log(f"[OK - {rt.profile_id}] Đã lưu ảnh {job.job_id} -> {dest}")
+            self.root.after(0, self.refresh_assets_tree)
+
+        def _on_err(job: PoolJob, rt: ProfileRuntime | None, exc: Exception) -> None:
+            wname = rt.profile_id if rt else "pool"
+            self.log(f"[Lỗi tạo ảnh - {wname}] {job.job_id}: {exc}")
+
+        def _coordinator() -> None:
+            try:
+                self._set_progress(0.0, f"Đang tạo {total} ảnh...")
+                summary = self.pool.run_batch_parallel(
+                    jobs=jobs,
+                    run_fn=_run_asset_job,
+                    cancel_event=self.cancel_event,
+                    on_job_done=_on_done,
+                    on_job_error=_on_err,
+                    on_worker_change=self._schedule_refresh_profiles,
+                )
+                if summary["failed"] and not self.cancel_event.is_set():
+                    first_err = next(iter(summary["failed"].values()))
+                    err_lines = [
+                        f"• {aid}: {err}"
+                        for aid, err in list(summary["failed"].items())[:5]
+                    ]
+                    self.notifier.notify_error(
+                        title=f"Lỗi tạo ảnh tham chiếu ({len(summary['failed'])}/{total})",
+                        error_msg="\n".join(err_lines),
+                        details=f"Đã xong: {len(summary['completed'])}/{total} ảnh",
+                        project_name=self._project_display_name(),
+                        on_log=self.log,
+                    )
+                    self.root.after(
+                        0, lambda err=first_err: messagebox.showerror("Lỗi tạo ảnh", err)
+                    )
+                elif not self.cancel_event.is_set():
+                    self._set_progress(100.0, "Tạo ảnh hoàn tất!")
+                    self.notifier.notify_complete(
+                        title=f"Tạo xong {len(summary['completed'])}/{total} ảnh tham chiếu",
+                        details=f"Assets: {', '.join(summary['completed']) if summary['completed'] else '-'}",
+                        project_name=self._project_display_name(),
+                        on_log=self.log,
+                    )
+                if self.selected_asset_id:
+                    self.root.after(0, lambda: self._show_asset_details(self.selected_asset_id))
+                if self.selected_shot_idx is not None:
+                    self.root.after(0, lambda: self._show_shot_details(self.selected_shot_idx))
+            except Exception as exc:
+                self.log(f"[Lỗi tạo ảnh] {exc}")
+                self._set_progress(0.0, "Gặp lỗi")
+                self.notifier.notify_error(
+                    title="Dừng tạo ảnh tham chiếu vì lỗi",
+                    error_msg=str(exc),
+                    project_name=self._project_display_name(),
+                    on_log=self.log,
+                )
+                self.root.after(0, lambda err=str(exc): messagebox.showerror("Lỗi tạo ảnh", err))
+            finally:
+                self._schedule_refresh_profiles()
+                self.root.after(0, lambda: self._set_running_ui(False))
+
+        threading.Thread(target=_coordinator, daemon=True).start()
+
+    # ------------------------------------------------------------------
+    # Post-processing Actions
+    # ------------------------------------------------------------------
+    def _on_export_srt(self) -> None:
+        if not self.script_data:
+            return
+        srt_path = self._project_output_dir() / f"{self._project_id()}_vi.srt"
+        count = export_srt(self.script_data, srt_path)
+        self.log(f"Đã xuất {count} dòng phụ đề -> {srt_path}")
+        messagebox.showinfo("Xuất phụ đề", f"Đã xuất {count} dòng phụ đề:\n{srt_path}")
+
+    def _on_merge_videos(self) -> None:
+        if not self.script_data:
+            return
+        paths: list[pathlib.Path] = []
+        missing: list[str] = []
+        for shot in self.script_data["shots"]:
+            st = self._get_shot_state(shot["id"])
+            out_f = st.get("output_file")
+            if out_f and pathlib.Path(out_f).is_file():
+                paths.append(pathlib.Path(out_f))
+            else:
+                missing.append(shot["id"])
+
+        if not paths:
+            messagebox.showwarning("Chưa có video", "Chưa có cảnh nào được render xong để ghép.")
+            return
+        if missing:
+            cont = messagebox.askyesno(
+                "Thiếu một số cảnh",
+                f"Các cảnh sau chưa có video: {', '.join(missing)}.\nBạn có muốn ghép {len(paths)} cảnh hiện có không?",
+            )
+            if not cont:
+                return
+
+        merged_path = self._project_output_dir() / f"{self._project_id()}_merged.mp4"
+        ok, msg = merge_videos_ffmpeg(paths, merged_path)
+        self.log(msg)
+        if ok:
+            self.notifier.notify_complete(
+                title="Ghép video hoàn chỉnh (FFmpeg)",
+                details=msg,
+                project_name=self._project_display_name(),
+                on_log=self.log,
+            )
+            messagebox.showinfo("Ghép video thành công", msg)
+        else:
+            self.notifier.notify_error(
+                title="Lỗi ghép video (FFmpeg)",
+                error_msg=msg,
+                project_name=self._project_display_name(),
+                on_log=self.log,
+            )
+            messagebox.showerror("Ghép video thất bại", msg)
+
+
+def main() -> None:
+    root = tk.Tk()
+    app = H3DirectorApp(root, auto_load=True)
+
+    def _on_close() -> None:
+        app.profile_mgr.shutdown_all_tunnels()
+        root.destroy()
+
+    root.protocol("WM_DELETE_WINDOW", _on_close)
+    root.mainloop()
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,27 @@
+# Sensitive local credentials, OAuth tokens, Telegram Bot config, Colab tunnels/sessions
+.cache/
+
+# Generated videos, images, and state files
+outputs/
+
+# Large local media assets (keep assets/README_ASSETS.txt)
+assets/*.png
+assets/*.jpg
+assets/*.jpeg
+assets/*.webp
+assets/*.bmp
+assets/*.mp4
+assets/*.mov
+assets/*.mkv
+assets/*.webm
+
+# Python & IDE
+__pycache__/
+*.py[cod]
+*$py.class
+*.tmp
+*.log
+.vscode/
+.idea/
+Thumbs.db
+.DS_Store
