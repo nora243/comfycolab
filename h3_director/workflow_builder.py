@@ -16,7 +16,7 @@ class RenderSettings:
     """User-configurable pipeline parameters for MiniMax H3 video generation."""
 
     sampler_mode: str = "pika_flex"  # "pika_flex" | "turbo" | "full"
-    megapixels: float = 0.5
+    megapixels: float = 0.98
     ref_image_size: str = "match"  # "match" | "max"
     enable_auto_bg: bool = True
     bg_gray: float = 0.5
@@ -170,6 +170,12 @@ def build_shot_workflow(
 
     if settings.sampler_mode == "pika_flex":
         pika_lora = caps.pika_ref2va_lora if is_ref2va else caps.pika_fl2va_lora
+        if not pika_lora and not caps.available_loras:
+            pika_lora = (
+                "pika_h3_flex_ref2va_v1_bf16.safetensors"
+                if is_ref2va
+                else "pika_h3_flex_fl2va_v1_bf16.safetensors"
+            )
         if pika_lora:
             model_ref = _add_lora_chain(graph, model_ref, pika_lora, 1.0, "5")
             using_pika = True

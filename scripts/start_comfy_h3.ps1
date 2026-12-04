@@ -428,16 +428,10 @@ function Connect-ComfyTunnel {
             Write-Host ("[OK] Da mo ket noi truc tiep qua SSH Tunnel: {0}" -f $sshUrl) -ForegroundColor Green
             return $sshUrl
         }
+        Write-Host "[LOI] Khong mo duoc SSH Tunnel truc tiep (da tat du phong Cloudflare)." -ForegroundColor Red
+        return $null
     }
-    else {
-        Write-Host "  -> Chua co SSH key ed25519/ecdsa, dang dung ket noi du phong..." -ForegroundColor DarkYellow
-    }
-
-    $cfUrl = Start-FallbackCloudflareTunnel -ColabExe $ColabExe
-    if ($cfUrl) {
-        Write-Host ("[OK] Da mo ket noi du phong Cloudflare: {0}" -f $cfUrl) -ForegroundColor Green
-        return $cfUrl
-    }
+    Write-Host "[LOI] Khong co SSH key ed25519/ecdsa de mo SSH Tunnel (da tat du phong Cloudflare)." -ForegroundColor Red
     return $null
 }
 

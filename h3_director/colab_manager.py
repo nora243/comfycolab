@@ -17,6 +17,7 @@ import threading
 import time
 from typing import Any, Callable
 
+from .colab_proxy import LocalColabProxy
 from .comfy_client import ComfyClient, ServerCapabilities
 
 CREATE_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
@@ -83,7 +84,12 @@ class ProfileRuntime:
     client: ComfyClient | None = None
     caps: ServerCapabilities | None = None
     ssh_proc: subprocess.Popen | None = None
+    proxy_server: LocalColabProxy | None = None
     connect_attempts: int = 0
+    compute_units: float | None = None
+    usage_rate_hourly: float | None = None
+    active_assignments: int | None = None
+    usage_updated_at: str = ""
 
 
 def resolve_colab_exe() -> pathlib.Path | None:
@@ -118,8 +124,15 @@ def resolve_colab_exe() -> pathlib.Path | None:
     return None
 
 
+_CACHED_COLAB_PYTHON: pathlib.Path | None = None
+
+
 def resolve_colab_python(colab_exe: pathlib.Path | None = None) -> pathlib.Path | None:
     """Locate the Python interpreter that has `colab_cli`, `google.auth`, and `google_auth_oauthlib`."""
+    global _CACHED_COLAB_PYTHON
+    if _CACHED_COLAB_PYTHON is not None and _CACHED_COLAB_PYTHON.is_file():
+        return _CACHED_COLAB_PYTHON
+
     appdata = pathlib.Path(os.environ.get("APPDATA", ""))
     localapp = pathlib.Path(os.environ.get("LOCALAPPDATA", ""))
     candidates: list[pathlib.Path] = [
@@ -156,6 +169,7 @@ def resolve_colab_python(colab_exe: pathlib.Path | None = None) -> pathlib.Path 
                 check=False,
             )
             if proc.returncode == 0:
+                _CACHED_COLAB_PYTHON = py
                 return py
         except Exception:
             continue
@@ -241,6 +255,32 @@ def _is_fatal_auth_error(output: str) -> bool:
     return any(m in low for m in markers)
 
 
+def _kill_proc_tree(proc: subprocess.Popen) -> None:
+    """Terminate a process and all its children (Windows `taskkill /T /F`)."""
+    if proc.poll() is not None:
+        return
+    if os.name == "nt":
+        try:
+            subprocess.run(
+                ["taskkill.exe", "/T", "/F", "/PID", str(proc.pid)],
+                capture_output=True,
+                creationflags=CREATE_NO_WINDOW,
+                timeout=5,
+                check=False,
+            )
+            return
+        except Exception:
+            pass
+    try:
+        proc.terminate()
+        proc.wait(timeout=2.0)
+    except Exception:
+        try:
+            proc.kill()
+        except Exception:
+            pass
+
+
 class ColabProfileManager:
     """Manages multi-account Colab profiles, OAuth logins, tunnels, and GPU lifecycles."""
 
@@ -254,6 +294,8 @@ class ColabProfileManager:
         self._profiles: dict[str, ConnectionProfile] = {}
         self._runtimes: dict[str, ProfileRuntime] = {}
         self._connect_cancels: dict[str, threading.Event] = {}
+        self._new_vm_warmup_sec = 4.0
+        self._bootstrap_retry_sec = 5.0
         self._load_or_seed_profiles()
 
     def _load_or_seed_profiles(self) -> None:
@@ -357,6 +399,67 @@ class ColabProfileManager:
             return True
         cred = p.cache_dir(self.project_root) / "adc_credentials.json"
         return cred.is_file()
+
+    @staticmethod
+    def _parse_usage_output(output: str) -> tuple[float | None, float | None, int | None]:
+        """Parse balance, hourly rate, and active assignments from `colab usage` output."""
+        bal_m = re.search(r"Current balance:\s*([-+]?\d+(?:\.\d+)?)", output or "")
+        rate_m = re.search(r"Usage rate:\s*([-+]?\d+(?:\.\d+)?)", output or "")
+        cnt_m = re.search(r"Active assignments:\s*(\d+)", output or "")
+        balance = float(bal_m.group(1)) if bal_m else None
+        rate = float(rate_m.group(1)) if rate_m else None
+        active = int(cnt_m.group(1)) if cnt_m else None
+        return balance, rate, active
+
+    def fetch_usage(self, profile_id: str, timeout_sec: float = 20.0) -> dict[str, Any]:
+        """Query remaining Colab Compute Units and burn rate for `profile_id`."""
+        p = self.get_profile(profile_id)
+        if not p:
+            raise KeyError(f"Profile '{profile_id}' không tồn tại.")
+        if p.kind == "custom_url":
+            return {
+                "supported": False,
+                "compute_units": None,
+                "usage_rate_hourly": None,
+                "active_assignments": None,
+                "updated_at": "",
+            }
+        if p.kind == "colab_adc" and not self.is_authenticated(profile_id):
+            raise RuntimeError(f"Profile '{p.name}' chưa đăng nhập Google.")
+
+        colab_exe = resolve_colab_exe()
+        if not colab_exe:
+            raise RuntimeError("Không tìm thấy colab.exe. Hãy chạy Setup-FirstTime.bat trước.")
+
+        env, global_args = self._colab_env_and_args(p)
+        code, out = self._run_colab_cmd(
+            colab_exe,
+            p,
+            ["usage"],
+            env,
+            global_args,
+            timeout_sec=timeout_sec,
+        )
+        balance, rate, active_n = self._parse_usage_output(out)
+        if code != 0 or balance is None:
+            raise RuntimeError(
+                f"[{p.id}] Không lấy được thông tin đơn vị điện toán.\n{out.strip()}"
+            )
+
+        updated_at = time.strftime("%H:%M:%S")
+        rt = self.get_runtime(profile_id)
+        with self.lock:
+            rt.compute_units = balance
+            rt.usage_rate_hourly = rate
+            rt.active_assignments = active_n
+            rt.usage_updated_at = updated_at
+        return {
+            "supported": True,
+            "compute_units": balance,
+            "usage_rate_hourly": rate,
+            "active_assignments": active_n,
+            "updated_at": updated_at,
+        }
 
     def add_profile(
         self,
@@ -527,12 +630,15 @@ class ColabProfileManager:
         )
         lines: list[str] = []
         deadline = time.monotonic() + timeout_sec
+        state_box: dict[str, float | None] = {"fatal_at": None}
 
         def _reader() -> None:
             assert proc.stdout is not None
             for line in proc.stdout:
                 clean = line.rstrip("\r\n")
                 lines.append(clean)
+                if "RuntimeError: Connection was lost." in clean and state_box["fatal_at"] is None:
+                    state_box["fatal_at"] = time.monotonic()
                 if on_line and clean.strip():
                     on_line(clean)
 
@@ -541,17 +647,31 @@ class ColabProfileManager:
 
         while proc.poll() is None:
             if cancel_event and cancel_event.is_set():
-                proc.terminate()
+                _kill_proc_tree(proc)
+                t.join(timeout=1.5)
                 raise InterruptedError("Đã hủy thao tác kết nối.")
             if time.monotonic() > deadline:
-                proc.terminate()
+                _kill_proc_tree(proc)
+                t.join(timeout=1.5)
                 raise TimeoutError(f"Quá thời gian chờ lệnh Colab ({timeout_sec}s).")
+            fatal_at = state_box["fatal_at"]
+            if fatal_at is not None and (time.monotonic() - fatal_at) >= 3.0:
+                _kill_proc_tree(proc)
+                t.join(timeout=1.5)
+                return 1, "\n".join(lines)
             time.sleep(0.3)
 
         t.join(timeout=2.0)
         return int(proc.returncode or 0), "\n".join(lines)
 
     def _stop_local_tunnel(self, p: ConnectionProfile, rt: ProfileRuntime) -> None:
+        if rt.proxy_server is not None:
+            try:
+                rt.proxy_server.stop()
+            except Exception:
+                pass
+            rt.proxy_server = None
+
         if rt.ssh_proc is not None:
             try:
                 rt.ssh_proc.terminate()
@@ -584,12 +704,146 @@ class ColabProfileManager:
         last_url_file = p.cache_dir(self.project_root) / "last_url.txt"
         if last_url_file.is_file():
             raw = last_url_file.read_text(encoding="utf-8", errors="ignore").strip()
-            if raw.startswith(("http://", "https://")):
+            if raw.startswith(("http://", "https://")) and "trycloudflare.com" not in raw.lower():
                 urls.append(raw.rstrip("/"))
         port_url = f"http://127.0.0.1:{p.preferred_port}"
         if port_url not in urls:
             urls.append(port_url)
         return urls
+
+    def _has_recorded_session(self, p: ConnectionProfile) -> bool:
+        if p.kind == "custom_url":
+            return False
+        if p.kind == "colab_adc":
+            sess_file = p.cache_dir(self.project_root) / "sessions.json"
+        else:
+            sess_file = pathlib.Path.home() / ".config" / "colab-cli" / "sessions.json"
+        if not sess_file.is_file():
+            return False
+        try:
+            data = json.loads(sess_file.read_text(encoding="utf-8", errors="ignore"))
+            entry = data.get(p.session_name)
+            return isinstance(entry, dict) and bool(entry.get("endpoint"))
+        except Exception:
+            return False
+
+    def _fetch_direct_proxy_token(
+        self,
+        p: ConnectionProfile,
+        env: dict[str, str],
+        port: int = 8188,
+    ) -> tuple[str, str, float]:
+        """Fetch an authenticated Google Colab runtime-proxy URL & token for `port`."""
+        colab_exe = resolve_colab_exe()
+        colab_py = resolve_colab_python(colab_exe)
+        if not colab_py:
+            raise RuntimeError(
+                "Không tìm thấy Python của google-colab-cli để lấy runtime-proxy-token."
+            )
+        helper_py = self.project_root / "scripts" / "get_proxy_token.py"
+        if not helper_py.is_file():
+            raise FileNotFoundError(f"Thiếu helper lấy proxy token: {helper_py}")
+
+        auth_mode = "adc" if p.kind == "colab_adc" else "oauth2"
+        sess_arg = str(p.cache_dir(self.project_root) / "sessions.json") if p.kind == "colab_adc" else ""
+        proc = subprocess.run(
+            [str(colab_py), str(helper_py), auth_mode, sess_arg, p.session_name, str(port)],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="ignore",
+            env=env,
+            timeout=25,
+            creationflags=CREATE_NO_WINDOW,
+            check=False,
+        )
+        raw_out = (proc.stdout or "").strip()
+        last_line = raw_out.splitlines()[-1] if raw_out else ""
+        try:
+            payload = json.loads(last_line)
+        except Exception:
+            detail = (proc.stderr or raw_out or f"ExitCode={proc.returncode}").strip()
+            raise RuntimeError(f"Không phân tích được phản hồi get_proxy_token: {detail[:300]}")
+        if not payload.get("ok"):
+            raise RuntimeError(str(payload.get("error") or "Không lấy được runtime-proxy-token."))
+        return str(payload["url"]), str(payload["token"]), float(payload.get("expires_in") or 3600)
+
+    def _open_direct_colab_proxy(
+        self,
+        p: ConnectionProfile,
+        rt: ProfileRuntime,
+        env: dict[str, str],
+        on_log: Callable[[str], None] | None,
+        cancel_event: threading.Event | None = None,
+    ) -> tuple[str | None, str]:
+        """Open a fast local reverse-proxy to Colab's official port-8188 runtime-proxy endpoint."""
+        self._stop_local_tunnel(p, rt)
+        used_ports = set()
+        with self.lock:
+            for other_id, other_rt in self._runtimes.items():
+                if other_id != p.id and other_rt.url.startswith("http://127.0.0.1:"):
+                    try:
+                        used_ports.add(int(other_rt.url.rsplit(":", 1)[-1]))
+                    except ValueError:
+                        pass
+
+        local_port = get_free_local_port(p.preferred_port, excluded=used_ports)
+        try:
+            upstream_url, token, expires_in = self._fetch_direct_proxy_token(p, env, port=8188)
+            if cancel_event and cancel_event.is_set():
+                raise InterruptedError("Đã hủy mở GPU.")
+
+            if on_log:
+                on_log(
+                    f"[{p.id}] Đang mở Direct Colab Port-8188 Proxy 127.0.0.1:{local_port} -> {upstream_url}..."
+                )
+            proxy = LocalColabProxy(
+                local_port=local_port,
+                upstream_url=upstream_url,
+                token=token,
+                expires_in=expires_in,
+                token_refresher=lambda: self._fetch_direct_proxy_token(p, env, port=8188),
+                on_log=on_log,
+            )
+            base_url = proxy.start(timeout=10.0)
+            rt.proxy_server = proxy
+
+            cli = ComfyClient(base_url)
+            last_probe_err: Exception | None = None
+            connected = False
+            for attempt in range(3):
+                if cancel_event and cancel_event.is_set():
+                    raise InterruptedError("Đã hủy mở GPU.")
+                try:
+                    cli.check_connection(timeout=8.0)
+                    connected = True
+                    break
+                except Exception as exc:
+                    last_probe_err = exc
+                    if attempt < 2:
+                        if cancel_event:
+                            cancel_event.wait(timeout=1.5)
+                        else:
+                            time.sleep(1.5)
+            if not connected:
+                raise last_probe_err or RuntimeError("ComfyUI không phản hồi qua Direct Port-8188 Proxy.")
+
+            (p.cache_dir(self.project_root) / "last_url.txt").write_text(
+                base_url, encoding="utf-8"
+            )
+            return base_url, ""
+        except InterruptedError:
+            self._stop_local_tunnel(p, rt)
+            raise
+        except Exception as exc:
+            self._stop_local_tunnel(p, rt)
+            err_str = str(exc)
+            if "404" in err_str:
+                err_str = (
+                    "Phiên Colab trên server đã hết hạn hoặc bị thu hồi (HTTP 404). "
+                    "Hãy bấm '▶ Mở GPU' để mở phiên mới."
+                )
+            return None, err_str
 
     def attach_existing(
         self,
@@ -620,7 +874,66 @@ class ColabProfileManager:
                 return rt
             except Exception:
                 continue
+
+        if p.kind != "custom_url" and self.is_authenticated(profile_id) and self._has_recorded_session(p):
+            detail = ""
+            try:
+                env, _ = self._colab_env_and_args(p)
+                proxy_url, detail = self._open_direct_colab_proxy(p, rt, env, on_log=on_log)
+                if proxy_url:
+                    cli = ComfyClient(proxy_url)
+                    caps = cli.inspect_capabilities(timeout=15.0)
+                    with self.lock:
+                        rt.status = "ready"
+                        rt.url = proxy_url
+                        rt.gpu_name = caps.gpu_name
+                        rt.vram_gb = caps.vram_gb
+                        rt.client = cli
+                        rt.caps = caps
+                        rt.last_error = ""
+                        rt.current_task = ""
+                    if on_log:
+                        on_log(
+                            f"[{p.id}] Kết nối nhanh Direct Port-8188 OK -> {proxy_url} ({caps.gpu_name}, {caps.vram_gb} GB)"
+                        )
+                    return rt
+            except Exception as exc:
+                detail = str(exc)
+                self._stop_local_tunnel(p, rt)
+            if on_log and detail:
+                on_log(f"[{p.id}] Kết nối nhanh Direct Proxy chưa được: {detail}")
+
         raise ConnectionError(f"Không tìm thấy ComfyUI đang chạy cho profile '{p.name}'.")
+
+    @staticmethod
+    def _explain_ssh_failure(proxy_err: str, ssh_log: str) -> str:
+        combined = "\n".join(part.strip() for part in (proxy_err, ssh_log) if part and part.strip())
+        low = combined.lower()
+        hint = ""
+        if "403" in combined or "forbidden" in low:
+            hint = (
+                "Colab từ chối kết nối /colab/ssh (HTTP 403 Forbidden). "
+                "Nguyên nhân thường gặp: tài khoản Google này chưa có gói Colab Pro/Pro+ bật quyền SSH "
+                "(hoặc token runtime cũ bị từ chối). Hãy thử bấm 'Ngắt & TẮT GPU Colab' rồi mở phiên mới, "
+                "hoặc kiểm tra lại gói Colab của tài khoản."
+            )
+        elif "429" in combined or "already-active-session" in low:
+            hint = (
+                "Đạt giới hạn số kết nối SSH đồng thời tới Colab (HTTP 429). "
+                "Hãy đóng bớt tiến trình ssh / colab ssh khác rồi thử lại."
+            )
+        elif "404" in combined:
+            hint = (
+                "Runtime Colab này không mở endpoint /colab/ssh (HTTP 404). "
+                "Hãy bấm 'Ngắt & TẮT GPU Colab' và tạo phiên mới."
+            )
+        elif "502" in combined:
+            hint = "Dịch vụ sshd bên trong Colab tạm thời chưa phản hồi (HTTP 502)."
+
+        tail = combined[-400:] if combined else "Không có chi tiết log SSH."
+        if hint:
+            return f"{hint}\nChi tiết: {tail}"
+        return f"Chi tiết SSH: {tail}"
 
     def _open_ssh_tunnel(
         self,
@@ -628,13 +941,14 @@ class ColabProfileManager:
         p: ConnectionProfile,
         rt: ProfileRuntime,
         identity_priv: pathlib.Path,
+        env: dict[str, str],
         global_args: list[str],
         on_log: Callable[[str], None] | None,
         cancel_event: threading.Event | None = None,
-    ) -> str | None:
+    ) -> tuple[str | None, str]:
         ssh_exe = shutil.which("ssh")
         if not ssh_exe:
-            return None
+            return None, "Không tìm thấy lệnh ssh.exe trên Windows (OpenSSH Client)."
 
         self._stop_local_tunnel(p, rt)
         used_ports = set()
@@ -650,6 +964,7 @@ class ColabProfileManager:
         cdir = p.cache_dir(self.project_root)
         ssh_cfg_path = cdir / "ssh_config"
         ssh_log_path = cdir / "ssh_tunnel.log"
+        proxy_err_path = cdir / "ssh_proxy_stderr.log"
         pid_file = cdir / "tunnel.pid"
         last_url_file = cdir / "last_url.txt"
 
@@ -675,34 +990,41 @@ class ColabProfileManager:
         )
         ssh_cfg_path.write_text(ssh_cfg, encoding="utf-8")
         ssh_log_path.unlink(missing_ok=True)
+        proxy_err_path.unlink(missing_ok=True)
 
         if on_log:
             on_log(f"[{p.id}] Đang mở SSH Tunnel 127.0.0.1:{local_port} -> Colab:8188...")
 
-        proc = subprocess.Popen(
-            [
-                ssh_exe,
-                "-F",
-                str(ssh_cfg_path),
-                "-N",
-                "-o",
-                "BatchMode=yes",
-                "-E",
-                str(ssh_log_path),
-                "-L",
-                f"{local_port}:127.0.0.1:8188",
-                p.ssh_host,
-            ],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            creationflags=CREATE_NO_WINDOW,
-        )
+        err_f = proxy_err_path.open("w", encoding="utf-8", errors="ignore")
+        try:
+            proc = subprocess.Popen(
+                [
+                    ssh_exe,
+                    "-F",
+                    str(ssh_cfg_path),
+                    "-N",
+                    "-o",
+                    "BatchMode=yes",
+                    "-E",
+                    str(ssh_log_path),
+                    "-L",
+                    f"{local_port}:127.0.0.1:8188",
+                    p.ssh_host,
+                ],
+                stdout=subprocess.DEVNULL,
+                stderr=err_f,
+                env=env,
+                creationflags=CREATE_NO_WINDOW,
+            )
+        finally:
+            err_f.close()
+
         rt.ssh_proc = proc
         pid_file.write_text(str(proc.pid), encoding="utf-8")
 
         base_url = f"http://127.0.0.1:{local_port}"
         cli = ComfyClient(base_url)
-        deadline = time.monotonic() + 25.0
+        deadline = time.monotonic() + 30.0
         while time.monotonic() < deadline:
             if cancel_event and cancel_event.is_set():
                 self._stop_local_tunnel(p, rt)
@@ -712,7 +1034,7 @@ class ColabProfileManager:
             try:
                 cli.check_connection(timeout=2.0)
                 last_url_file.write_text(base_url, encoding="utf-8")
-                return base_url
+                return base_url, ""
             except Exception:
                 if cancel_event:
                     cancel_event.wait(timeout=1.0)
@@ -720,7 +1042,9 @@ class ColabProfileManager:
                     time.sleep(1.0)
 
         self._stop_local_tunnel(p, rt)
-        return None
+        proxy_err = proxy_err_path.read_text(encoding="utf-8", errors="ignore") if proxy_err_path.is_file() else ""
+        ssh_log = ssh_log_path.read_text(encoding="utf-8", errors="ignore") if ssh_log_path.is_file() else ""
+        return None, self._explain_ssh_failure(proxy_err, ssh_log)
 
     def start_and_connect(
         self,
@@ -882,6 +1206,10 @@ class ColabProfileManager:
                 with self.lock:
                     rt.current_task = f"Đang khởi chạy ComfyUI ({selected_gpu})..."
                 _notify_ui()
+                if self._new_vm_warmup_sec > 0:
+                    ev.wait(timeout=self._new_vm_warmup_sec)
+                    if ev.is_set():
+                        raise InterruptedError("Đã hủy chờ mở GPU.")
 
             # Bootstrap ComfyUI + MiniMax H3 on Colab
             template_py = self.project_root / "colab" / "bootstrap_comfy_h3.py"
@@ -894,29 +1222,10 @@ class ColabProfileManager:
             if on_log:
                 on_log(f"[{p.id}] Đang khởi chạy / kiểm tra ComfyUI MiniMax H3 trên Colab...")
 
-            b_code, b_out = self._run_colab_cmd(
-                colab_exe,
-                p,
-                ["exec", "-s", p.session_name, "--timeout", "0", "-f", str(runtime_py)],
-                env,
-                global_args,
-                on_line=on_log,
-                cancel_event=ev,
-                timeout_sec=1800,
-            )
-            if b_code != 0:
-                if on_log:
-                    on_log(f"[{p.id}] Kernel mất kết nối, thử khởi động lại kernel...")
-                self._run_colab_cmd(
-                    colab_exe,
-                    p,
-                    ["restart-kernel", "-s", p.session_name],
-                    env,
-                    global_args,
-                    cancel_event=ev,
-                    timeout_sec=30,
-                )
-                time.sleep(2.0)
+            b_code, b_out = 1, ""
+            for b_try in range(1, 4):
+                if ev.is_set():
+                    raise InterruptedError("Đã hủy mở GPU.")
                 b_code, b_out = self._run_colab_cmd(
                     colab_exe,
                     p,
@@ -927,39 +1236,81 @@ class ColabProfileManager:
                     cancel_event=ev,
                     timeout_sec=1800,
                 )
+                if b_code == 0 and "COMFYUI_READY" in b_out:
+                    break
+                if b_try < 3:
+                    if on_log:
+                        on_log(
+                            f"[{p.id}] Kết nối kernel Colab bị gián đoạn khi khởi chạy ComfyUI "
+                            f"(lần {b_try}/3), chờ {int(round(self._bootstrap_retry_sec))}s và thử lại..."
+                        )
+                    if b_try >= 2 or "Connection was lost" not in b_out:
+                        try:
+                            self._run_colab_cmd(
+                                colab_exe,
+                                p,
+                                ["restart-kernel", "-s", p.session_name],
+                                env,
+                                global_args,
+                                cancel_event=ev,
+                                timeout_sec=30,
+                            )
+                        except InterruptedError:
+                            raise
+                        except Exception:
+                            pass
+                    if self._bootstrap_retry_sec > 0:
+                        ev.wait(timeout=self._bootstrap_retry_sec)
+                        if ev.is_set():
+                            raise InterruptedError("Đã hủy mở GPU.")
 
             if b_code != 0 or "COMFYUI_READY" not in b_out:
-                raise RuntimeError(f"[{p.id}] Khởi tạo ComfyUI trên Colab thất bại.")
+                raise RuntimeError(f"[{p.id}] Khởi tạo ComfyUI trên Colab thất bại sau 3 lần thử.")
 
-            # Open tunnel (SSH first, Cloudflare fallback)
+            with self.lock:
+                rt.current_task = "Đang mở kết nối SSH / Direct Proxy..."
+            _notify_ui()
+
+            # Priority 1: SSH Tunnel; Priority 2: Direct Colab Port-8188 Proxy (NO Cloudflare)
             base_url: str | None = None
+            last_ssh_err = ""
             id_priv = ensure_ssh_key()
             if id_priv:
-                base_url = self._open_ssh_tunnel(
-                    colab_exe, p, rt, id_priv, global_args, on_log, cancel_event=ev
-                )
+                for ssh_try in range(1, 3):
+                    if ev.is_set():
+                        raise InterruptedError("Đã hủy chờ mở GPU.")
+                    base_url, ssh_err = self._open_ssh_tunnel(
+                        colab_exe, p, rt, id_priv, env, global_args, on_log, cancel_event=ev
+                    )
+                    if base_url:
+                        break
+                    last_ssh_err = ssh_err
+                    if on_log and ssh_err:
+                        on_log(f"[{p.id}] SSH Tunnel lần {ssh_try}/2 chưa mở được: {ssh_err}")
+                    if any(code in ssh_err for code in ("403", "404", "429")):
+                        break
+                    if ssh_try < 2:
+                        ev.wait(timeout=2.0)
+            else:
+                last_ssh_err = "Không tìm thấy SSH key (ed25519/ecdsa)."
 
             if not base_url:
                 if on_log:
-                    on_log(f"[{p.id}] Đang mở kết nối dự phòng Cloudflare Quick Tunnel...")
-                cf_script = self.project_root / "colab" / "start_fallback_tunnel.py"
-                _, cf_out = self._run_colab_cmd(
-                    colab_exe,
-                    p,
-                    ["exec", "-s", p.session_name, "--timeout", "0", "-f", str(cf_script)],
-                    env,
-                    global_args,
-                    on_line=on_log,
-                    cancel_event=ev,
-                    timeout_sec=120,
+                    on_log(
+                        f"[{p.id}] SSH bị Colab từ chối/gián đoạn -> chuyển sang "
+                        "Direct Google Colab Port-8188 Proxy (tốc độ cao, không qua Cloudflare)..."
+                    )
+                with self.lock:
+                    rt.current_task = "Đang mở Direct Colab Port-8188 Proxy..."
+                _notify_ui()
+                base_url, proxy_err = self._open_direct_colab_proxy(
+                    p, rt, env, on_log=on_log, cancel_event=ev
                 )
-                m = re.search(r"TUNNEL_URL=(https://[^\s]+)", cf_out)
-                if m:
-                    base_url = m.group(1).strip().rstrip("/")
-                    (cdir / "last_url.txt").write_text(base_url, encoding="utf-8")
-
-            if not base_url:
-                raise RuntimeError(f"[{p.id}] Không mở được kết nối tới ComfyUI trên Colab.")
+                if not base_url:
+                    raise RuntimeError(
+                        f"[{p.id}] Không mở được cả SSH Tunnel lẫn Direct Port-8188 Proxy "
+                        f"(đã tắt dự phòng Cloudflare).\n- SSH: {last_ssh_err}\n- Direct Proxy: {proxy_err}"
+                    )
 
             cli = ComfyClient(base_url)
             caps = cli.inspect_capabilities(timeout=15.0)
@@ -1046,9 +1397,9 @@ class ColabProfileManager:
             rt.last_error = ""
 
     def shutdown_all_tunnels(self) -> None:
-        """Close any child SSH tunnel processes spawned by this app and abort pending connects."""
+        """Close any child SSH tunnel or LocalColabProxy processes and abort pending connects."""
         self.cancel_all_connects()
         for p in self.list_profiles():
             rt = self.get_runtime(p.id)
-            if rt.ssh_proc is not None:
+            if rt.ssh_proc is not None or rt.proxy_server is not None:
                 self._stop_local_tunnel(p, rt)

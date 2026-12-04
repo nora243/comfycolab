@@ -1,0 +1,248 @@
+{
+  "schema_version": "1.0",
+  "project": {
+    "id": "gatekeeper_ep03_act2",
+    "title": "Hợp Đồng Của Kẻ Gác Cổng - Tập 3: Hầm Mộ Cát Đen (Act 2: Cảnh 6-12)",
+    "aspect_ratio": "9:16",
+    "style": "Cinematic Realistic live-action sci-fi thriller, 35mm/28mm anamorphic film grain, no characters looking at camera lens",
+    "non_diegetic_music": "None. Strictly diegetic dialogue and sound effects only; no background music."
+  },
+  "assets": {
+    "CHAR_LEO_1920S": {
+      "type": "character",
+      "file": "CHAR_LEO_1920S.png",
+      "remove_bg": true,
+      "gen_prompt": "Vertical 9:16 portrait, medium shot of a charismatic 23-year-old East Asian man with slicked-back dark hair, sharp intelligent eyes, wearing a sharp 1920s tailored charcoal waistcoat over a white dress shirt with rolled sleeves, intricate glowing golden circuit-like rune tattoos pulsing along his right forearm, cinematic photorealistic, 35mm lens."
+    },
+    "CHAR_ELENA_1920S": {
+      "type": "character",
+      "file": "CHAR_ELENA_1920S.png",
+      "remove_bg": true,
+      "gen_prompt": "Vertical 9:16 portrait, medium shot of a striking 24-year-old woman with long wavy dark brown hair, sharp gaze, thin fresh bleeding cut on her lower left cheek, wearing a glamorous crimson velvet 1920s evening gown, gripping a sleek silver dagger, cinematic 35mm film still, photorealistic."
+    },
+    "CHAR_MARCUS_1920S": {
+      "type": "character",
+      "file": "CHAR_MARCUS_1920S.png",
+      "remove_bg": true,
+      "gen_prompt": "Vertical 9:16 portrait, medium shot of a 23-year-old man with curly dark hair and round vintage glasses, wearing a slightly loose dark 1920s pinstripe suit, cinematic photorealistic, 35mm lens."
+    },
+    "CHAR_CHLOE_REAL": {
+      "type": "character",
+      "file": "CHAR_CHLOE_REAL.png",
+      "remove_bg": true,
+      "gen_prompt": "Vertical 9:16 portrait, medium shot of a stylish 22-year-old woman with short bob black hair and subtle cyan highlights, wearing oversized dark streetwear jacket and thin-rimmed glasses reflecting glowing holographic code, sitting in front of multiple glowing monitors, moody cyberpunk-lite lighting, cinematic photorealistic."
+    },
+    "ENV_APARTMENT": {
+      "type": "environment",
+      "file": "ENV_APARTMENT.png",
+      "remove_bg": false,
+      "gen_prompt": "Vertical 9:16 interior shot of a cramped, messy modern apartment at night, heavy rain streaking down a tall window with distant city neon lights, four sleek futuristic matte-black VR headsets connected by tangled glowing cables to a central custom server rig, cool teal and dark blue shadows, lived-in gritty sci-fi realism, 24mm lens."
+    },
+    "ENV_TOMB_CORRIDOR": {
+      "type": "environment",
+      "file": "ENV_TOMB_CORRIDOR.png",
+      "remove_bg": false,
+      "gen_prompt": "Vertical 9:16 moody architectural interior shot inside a colossal ancient Egyptian black-sandstone tomb corridor, towering weathered stone pillars covered in subtle ancient hieroglyphs faintly etched with dormant golden digital circuitry lines, dark black sand drifting across the cracked stone floor, oppressive pitch-dark shadows pierced by faint golden rim light, eerie sci-fi adventure atmosphere, 24mm lens, photorealistic, ultra-detailed."
+    },
+    "ENV_TOMB_CHAMBER_SCALES": {
+      "type": "environment",
+      "file": "ENV_TOMB_CHAMBER_SCALES.png",
+      "remove_bg": false,
+      "gen_prompt": "Vertical 9:16 grand cinematic architectural interior shot of a colossal subterranean ancient Egyptian black-sandstone chamber, soaring carved stone columns etched with glowing golden digital circuit hieroglyphs, dark black sand covering the sunken floor. In the center stands a monumental ancient dark stone pedestal supporting a giant floating golden-and-obsidian balance scale: the left stone pan holds a single radiant glowing golden feather, while the right stone pan is empty. Directly behind the scale rises a towering sealed monolithic doorway inlaid with dormant golden geometric lock patterns, dramatic chiaroscuro amber-gold and deep shadow lighting, eerie sci-fi adventure mystery, 24mm lens, photorealistic, ultra-detailed."
+    }
+  },
+  "shots": [
+    {
+      "id": "EP3_SHOT_06",
+      "title": "Hành Lang Cát Đen & Tiếng Phá Cửa Truy Sát",
+      "duration": 8,
+      "workflow": "ref2va",
+      "refs": [
+        "ENV_TOMB_CORRIDOR",
+        "CHAR_LEO_1920S",
+        "CHAR_ELENA_1920S",
+        "CHAR_MARCUS_1920S"
+      ],
+      "prompt": {
+        "subjects": "<Subject 1> is the colossal ancient black-sandstone tomb corridor in <Picture 1>. Reference role: environment, architecture, and lighting anchor. Features to follow exactly: towering weathered dark stone pillars etched with ancient hieroglyphs that faintly ignite with warm golden digital circuitry lines as <Subject 2> passes, dark black sand scattered across the cracked floor, and the massive sealed stone entrance slab in the shadowed background suddenly rattling with faint crimson plasma sparks seeping through its hairline seams.\n<Subject 2> is Leo in <Picture 2>. Reference role: facial identity and wardrobe anchor ONLY. Features to follow exactly: 23-year-old East Asian man with wind-tousled slicked-back dark hair, dusty white dress shirt with rolled-up sleeves, black waistcoat, holding his right forearm forward as its intricate golden circuit-like rune tattoos glow brightly like a torch. Discard any casino background of <Picture 2>.\n<Subject 3> is Elena in <Picture 3>. Reference role: facial identity and wardrobe anchor ONLY. Features to follow exactly: 24-year-old woman with wavy dark brown hair, dusty crimson velvet 1920s evening gown, thin fresh bleeding cut on her lower left cheek, gripping her silver dagger vigilantly. Discard any casino background of <Picture 3>.\n<Subject 4> is Marcus in <Picture 4>. Reference role: facial identity and wardrobe anchor ONLY. Features to follow exactly: 23-year-old man with curly dark hair, round vintage glasses, dusty dark 1920s pinstripe suit. Discard any casino background of <Picture 4>.",
+        "summary": "[reference generation] An eight-second vertical 9:16 tense subterranean tracking shot inside <Subject 1>: moving cautiously deeper down the dark corridor lit by <Subject 2>'s glowing golden forearm, the trio freezes when a heavy muffled crimson plasma blast rattles the sealed stone door far behind them; realizing the Olympos hunters are cutting through, <Subject 2> spots a faint golden archway ahead and urges them forward.",
+        "retention": "<Subject 1> (appears throughout [Shot 1]): fully_preserved - colossal weathered black-sandstone corridor, golden circuit hieroglyphs waking softly along the pillars, black sand floor from <Picture 1>, plus distant rattling stone door leaking brief red plasma sparks at 2.5 seconds.\n<Subject 2>, <Subject 3>, <Subject 4> (appear throughout [Shot 1]): identity_and_wardrobe_only - dusty 1920s outfits, exact facial identities, <Subject 2>'s torch-bright golden forearm runes, and <Subject 3>'s fresh bleeding left cheek cut from <Picture 2>-<Picture 4>; none of them ever look at the camera lens.",
+        "detail": "Vertical 9:16 claustrophobic sci-fi adventure cinematography, 28mm lens, pitch-dark ancient shadows carved warmly by the amber-gold light from <Subject 2>'s raised forearm, punctuated briefly by an ominous distant crimson glow from behind. Steady handheld backward tracking ahead of the walking trio that jolts sharply on the distant explosion, no cuts. No character ever looks at the camera lens.\n\n[Shot 1] Medium-wide tracking shot moving backward ahead of <Subject 2>, <Subject 3>, and <Subject 4> inside <Subject 1>. From zero to two and a half seconds, <Subject 2> leads with his glowing golden-runed forearm raised like a lantern; wherever his warm golden light sweeps across the dark pillars, dormant golden circuit hieroglyphs flicker softly awake along the ancient stone.\n\nAt two and a half seconds, a deep, violent tremor shakes the corridor as a flash of crimson plasma light flares faintly around the seams of the sealed stone entrance far behind them, sending dust trickling from the ceiling. All three spin half-around in alarm; <Subject 4> stares back toward the vibrating stone slab and speaks in tense disbelief with clear lip-sync.\n\nFrom five and a half to eight seconds, <Subject 3> tightens her grip on her silver dagger while <Subject 2> turns back down the corridor where a distant warm golden doorway glows ahead in the dark. Looking firmly at <Subject 3> and <Subject 4> (never at the camera), <Subject 2> speaks urgently with crisp lip-sync and leads them briskly toward the golden chamber.",
+        "sound": "Quiet crunch of footsteps on black sand and echoing subterranean stillness. At 2.5 seconds, a heavy, muffled seismic boom and the high-pitched whine of a corporate plasma cutter reverberate from the sealed entrance behind them, accompanied by falling pebbles and dust. From 3.0s to 5.4s, <Subject 4> speaks in a strained, anxious young male voice echoing softly: \"They're cutting through the stone door! We don't have much time!\" From 5.7s to 7.8s, <Subject 2> replies firmly in a focused young male voice: \"Look ahead—there's a chamber. Keep moving!\""
+      },
+      "subs": [
+        {
+          "from": 3,
+          "to": 5.4,
+          "vi": "Họ đang cắt xuyên qua cửa đá rồi! Tụi mình không còn nhiều thời gian đâu!"
+        },
+        {
+          "from": 5.7,
+          "to": 7.8,
+          "vi": "Nhìn phía trước kìa—có một đại sảnh. Đi tiếp thôi!"
+        }
+      ]
+    },
+    {
+      "id": "EP3_SHOT_07",
+      "title": "Đại Sảnh Cán Cân Sự Thật & Câu Đố Của Kẻ Gác Cổng",
+      "duration": 9,
+      "workflow": "ref2va",
+      "refs": [
+        "ENV_TOMB_CHAMBER_SCALES",
+        "CHAR_LEO_1920S",
+        "CHAR_ELENA_1920S",
+        "CHAR_MARCUS_1920S"
+      ],
+      "prompt": {
+        "subjects": "<Subject 1> is the colossal subterranean Chamber of the Golden Scales in <Picture 1>. Reference role: grand environment, central puzzle altar, and lighting anchor. Features to follow exactly: soaring carved black-sandstone columns etched with glowing golden digital circuit hieroglyphs, dark black sand across the sunken floor, a monumental central stone pedestal holding a giant levitating golden-and-obsidian balance scale (left pan holding a single radiant glowing golden feather, right pan completely empty), and a towering sealed golden-inlaid exit portal behind it.\n<Subject 2> is Leo in <Picture 2>. Reference role: facial identity and wardrobe anchor ONLY. Features to follow exactly: 23-year-old East Asian man with slicked-back dark hair, dusty rolled-sleeve white shirt, black waistcoat, glowing golden circuit runes pulsing brightly on his right forearm.\n<Subject 3> is Elena in <Picture 3>. Reference role: facial identity and wardrobe anchor ONLY. Features to follow exactly: 24-year-old woman with wavy dark brown hair, dusty crimson velvet 1920s evening gown, thin bleeding cut on her lower left cheek, holding her silver dagger.\n<Subject 4> is Marcus in <Picture 4>. Reference role: facial identity and wardrobe anchor ONLY. Features to follow exactly: 23-year-old man with curly dark hair, round vintage glasses, dusty dark 1920s pinstripe suit.",
+        "summary": "[reference generation] A nine-second vertical 9:16 awe-inspiring sci-fi mystery reveal inside <Subject 1>: stepping out into the towering ancient chamber, <Subject 2>, <Subject 3>, and <Subject 4> approach the monumental floating golden balance scale holding a single luminous feather; golden circuit hieroglyphs ignite across the altar as the Gatekeeper's echoing supernatural voice delivers a chilling philosophical riddle to unlock the sealed portal.",
+        "retention": "<Subject 1> (appears throughout [Shot 1]): fully_preserved - colossal black-sandstone chamber, glowing golden circuit columns, giant floating golden-and-obsidian balance scale with glowing golden feather on left pan and empty right pan, towering sealed golden portal behind from <Picture 1>.\n<Subject 2>, <Subject 3>, <Subject 4> (appear throughout [Shot 1]): identity_and_wardrobe_only - dusty 1920s outfits, exact facial identities, <Subject 2>'s glowing forearm, and <Subject 3>'s bleeding left cheek cut from <Picture 2>-<Picture 4>; none of them ever look at the camera lens.",
+        "detail": "Vertical 9:16 grand mythic sci-fi cinematography, 24mm wide-to-medium lens, warm radiant golden light from the levitating feather and circuit hieroglyphs cutting dramatically through cavernous black-sandstone shadows. Smooth sweeping gimbal push-in past the trio toward the monumental floating scale, no cuts. No character ever looks at the camera lens.\n\n[Shot 1] Wide reveal from slightly behind and beside <Subject 2>, <Subject 3>, and <Subject 4> as they step across the black-sand floor into the breathtaking vastness of <Subject 1>. From zero to three seconds, their footsteps slow in stunned awe as the camera glides smoothly past them toward the towering central pedestal: suspended silently in mid-air above the altar, the giant obsidian-and-gold balance scale tips heavily down on the left under the luminous golden feather while the empty right pan hovers high.\n\nFrom three to six seconds, golden circuit-like hieroglyphs flare brightly across the carved stone pedestal and up the towering sealed exit portal behind it, casting warm flickering light across <Subject 2>'s, <Subject 3>'s, and <Subject 4>'s upturned faces as they listen intently to the resonant disembodied riddle echoing off the chamber walls.\n\nFrom six to nine seconds, the camera settles in a tight three-quarter view framing <Subject 2> staring intently at the empty right pan of the scale (never at the camera), his golden forearm runes pulsing steadily in quiet tension while <Subject 3> and <Subject 4> exchange a bewildered glance.",
+        "sound": "Vast, hollow cavern wind and crunching footsteps stopping on black sand. At 2.5 seconds, a deep harmonic chime resonates as golden hieroglyphs ignite across the stone altar. From 3.2s to 8.8s, a deep, cold, resonant, multi-layered supernatural male voice (The Gatekeeper's recorded trial) echoes grandly throughout the stone chamber: \"Everything in Olympos is a lie. Place upon the scale one thing that is real... or turn to black sand.\""
+      },
+      "subs": [
+        {
+          "from": 3.2,
+          "to": 8.8,
+          "vi": "Mọi thứ trong Olympos đều là giả dối. Hãy đặt lên cán cân một thứ THẬT... hoặc hóa thành cát đen."
+        }
+      ]
+    },
+    {
+      "id": "EP3_SHOT_08",
+      "title": "Cạm Bẫy Ảo Ảnh: Vàng Bạc Đều Là Mã Giả",
+      "duration": 9,
+      "workflow": "ref2va",
+      "refs": [
+        "ENV_TOMB_CHAMBER_SCALES",
+        "CHAR_MARCUS_1920S",
+        "CHAR_LEO_1920S",
+        "CHAR_ELENA_1920S"
+      ],
+      "prompt": {
+        "subjects": "<Subject 1> is the central balance scale altar inside the Chamber of the Golden Scales in <Picture 1>. Reference role: environment, scale mechanism, and trap anchor. Features to follow exactly: giant levitating golden-and-obsidian balance scale above the carved black-sandstone pedestal, glowing golden feather on the left pan, empty right pan that abruptly flashes harsh warning crimson when a false virtual object is placed on it, triggering heavy streams of black sand pouring from overhead ceiling grates.\n<Subject 2> is Marcus in <Picture 2>. Reference role: facial identity and wardrobe anchor ONLY. Features to follow exactly: 23-year-old man with curly dark hair, round vintage glasses, dusty dark 1920s pinstripe suit, pulling a gleaming vintage gold pocket watch from his waistcoat pocket.\n<Subject 3> is Leo in <Picture 3>. Reference role: facial identity and wardrobe anchor ONLY. Features to follow exactly: 23-year-old East Asian man with slicked-back dark hair, dusty white rolled-sleeve shirt, black waistcoat, glowing golden forearm runes.\n<Subject 4> is Elena in <Picture 4>. Reference role: facial identity and wardrobe anchor ONLY. Features to follow exactly: 24-year-old woman with wavy dark brown hair, dusty crimson velvet 1920s gown, thin bleeding cut on her lower left cheek, holding her silver dagger.",
+        "summary": "[reference generation] A nine-second vertical 9:16 escalating suspense shot at the altar of <Subject 1>: rushing to solve the riddle, <Subject 2> places his gleaming 1920s gold pocket watch onto the empty right pan, only for the watch to glitch violently and dissolve into black digital sand; the scale flashes ominous red, triggering roaring torrents of black sand from the ceiling as <Subject 2> realizes in panic that every item they carry is just fake Olympos code.",
+        "retention": "<Subject 1> (appears throughout [Shot 1]): fully_preserved - giant floating golden-and-obsidian balance scale and black-sandstone chamber from <Picture 1>, shifting from amber gold to harsh crimson warning flashes and cascading black sand after 3.5 seconds.\n<Subject 2>, <Subject 3>, <Subject 4> (appear throughout [Shot 1]): identity_and_wardrobe_only - dusty 1920s outfits, exact faces, <Subject 3>'s glowing forearm, and <Subject 4>'s bleeding left cheek cut from <Picture 2>-<Picture 4>; none of them ever look at the camera lens.",
+        "detail": "Vertical 9:16 tense puzzle-thriller cinematography, 35mm lens, warm golden scale lighting suddenly disrupted by angry crimson glitch sparks and swirling clouds of falling black sand. Handheld camera tracking tight onto the scale pan then pulling back abruptly as the trap springs, no cuts. No character ever looks at the camera lens.\n\n[Shot 1] Medium-close angled shot beside the floating obsidian-and-gold balance scale of <Subject 1>. From zero to two and a half seconds, glancing nervously back toward the distant rumbling corridor, <Subject 2> pulls a shiny vintage gold 1920s pocket watch from his pinstripe waistcoat and sets it firmly onto the empty right stone pan while speaking briskly with natural lip-sync.\n\nFrom two and a half to five seconds, the gold pocket watch barely touches the stone before jagged red digital scanlines rip across it—within a heartbeat, the solid gold watch glitches violently and crumbles into a heap of lifeless black sand that slips off the pan. The entire balance scale shudders and pulses harsh warning crimson, and deep mechanical stone grates slam open high in the dark ceiling.\n\nFrom five to nine seconds, thick roaring cascades of black sand pour violently down around the chamber perimeter, rapidly blanketing the floor around their shoes as <Subject 3> and <Subject 4> shield their eyes. Staring in dawning horror at the dissolved black sand on his fingertips and glancing urgently at <Subject 3> and <Subject 4> (never at the camera), <Subject 2> shouts his realization with crisp, breathless lip-sync.",
+        "sound": "Distant muffled plasma-cutter tremor from the corridor. From 0.5s to 2.4s, <Subject 2> speaks rapidly in an anxious young male voice: \"Weight for weight—maybe solid gold balances it!\" At 2.6 seconds, a crisp metallic clink on stone is instantly overridden by a harsh, distorted digital glitch buzz as the watch disintegrates, followed by a deep warning horn chime. At 4.5 seconds, heavy stone ceiling grates grind open and a loud, rushing roar of pouring black sand fills the chamber. From 5.5s to 8.8s, <Subject 2> shouts over the roaring sand in panicked realization: \"Wait—gold, weapons, even our clothes... they're all just Olympos code! Nothing in our pockets is real!\""
+      },
+      "subs": [
+        {
+          "from": 0.5,
+          "to": 2.4,
+          "vi": "Lấy nặng cân nặng—có khi vàng ròng sẽ làm cân thăng bằng!"
+        },
+        {
+          "from": 5.5,
+          "to": 8.8,
+          "vi": "Khoan đã—vàng, vũ khí, đến cả quần áo... tất cả chỉ là mã giả của Olympos! Không thứ gì trong túi tụi mình là thật cả!"
+        }
+      ]
+    },
+    {
+      "id": "EP3_SHOT_09",
+      "title": "Thế Giới Thực: Cửa Hầm Sắp Vỡ & Nhịp Tim Báo Động",
+      "duration": 8,
+      "workflow": "ref2va",
+      "refs": [
+        "CHAR_CHLOE_REAL",
+        "ENV_APARTMENT"
+      ],
+      "prompt": {
+        "subjects": "<Subject 1> is Chloe in <Picture 1>. Reference role: facial identity and wardrobe anchor ONLY. Features to follow exactly: 22-year-old woman with short black bob hair and subtle cyan highlights, oversized dark streetwear jacket, thin-rimmed glasses, wearing her sleek headset mic. Do NOT carry over any calm expression or direct front-facing camera gaze from <Picture 1>.\n<Subject 2> is the cramped rainy tech apartment workstation in <Picture 2>. Reference role: environment and lighting anchor. Features to follow exactly: dark cluttered hideout at night, heavy rain slashing down the neon-lit window, tangled glowing VR cables, and multi-monitor hacker desk flashing urgent crimson-and-amber telemetry: one screen displaying 'TOMB GATE INTEGRITY: 12%' with approaching red Olympos icons, and a side screen showing three wildly spiking vital-sign heart monitors.",
+        "summary": "[reference generation] An eight-second vertical 9:16 high-pressure thriller shot inside <Subject 2>: watching the tomb door integrity plunge toward zero and her friends' vital signs spike violently on her glowing screens, <Subject 1> tries desperately to punch through the dead comms before realizing the Gatekeeper's tomb isn't an execution trap—it's a test they have to solve before Olympos breaches inside.",
+        "retention": "<Subject 1> (appears throughout [Shot 1]): identity_and_wardrobe_only - short black bob with cyan highlights, thin-rimmed glasses, dark streetwear jacket, headset mic from <Picture 1>; eyes locked strictly on the glowing monitors (never looking at the camera).\n<Subject 2> (appears throughout [Shot 1]): attribute_transfer - exact cluttered rainy apartment and multi-monitor desk of <Picture 2>, bathed in strobing red breach warnings and frantic amber vital graphs.",
+        "detail": "Vertical 9:16 tense cyberpunk-thriller cinematography, 35mm lens, alternating crimson warning strobes and amber vital-sign waveforms reflecting vividly across <Subject 1>'s thin-rimmed glasses against the rain-streaked dark window. Tight handheld push-in toward <Subject 1>'s intense profile, no cuts. <Subject 1> never looks at the camera lens.\n\n[Shot 1] Angled close-medium shot beside the glowing monitors inside <Subject 2>. From zero to three seconds, <Subject 1> hammers rapidly on her backlit keyboard trying to force an audio override, her thin-rimmed glasses reflecting a flashing crimson progress bar plummeting from '14%' to '11%' under 'TOMB GATE INTEGRITY — ENFORCER BREACH IMMINENT', while three jagged biometric heart-rate lines spike sharply beside it.\n\nAt three and a half seconds, a red 'SIGNAL BLOCKED' pop-up locks her terminal. <Subject 1> slams her open palm against the desk in frustration, then freezes suddenly as her eyes scan a golden encrypted code string pulsing underneath the tomb's diagnostic schematic.\n\nFrom four and a half to eight seconds, leaning closer to the golden code on the monitor (never glancing at the camera), <Subject 1>'s expression shifts from panic to urgent, breathless insight as she murmurs desperately toward her dead mic with crisp lip-sync.",
+        "sound": "Heavy rain pounding the apartment window, frantic mechanical keyboard clatter, and rapid tense biometric heart-monitor beeps accelerating in the background. At 3.3 seconds, a harsh low error buzz and the muffled thump of <Subject 1>'s palm hitting the wooden desk. From 4.2s to 7.9s, <Subject 1> speaks in a strained, urgent young female voice: \"Twelve percent left on that door... Come on, Leo! This tomb isn't trying to kill you—it's testing you! Find something real!\""
+      },
+      "subs": [
+        {
+          "from": 4.2,
+          "to": 7.9,
+          "vi": "Cánh cửa chỉ còn mười hai phần trăm thôi... Cố lên, Leo! Hầm mộ này không muốn giết cậu—nó đang thử thách các cậu! Hãy tìm thứ gì đó thật đi!"
+        }
+      ]
+    },
+    {
+      "id": "EP3_SHOT_10",
+      "title": "Ngộ Ra Chân Lý: Thứ Duy Nhất Không Thể Giả Mạo",
+      "duration": 9,
+      "workflow": "ref2va",
+      "refs": [
+        "ENV_TOMB_CHAMBER_SCALES",
+        "CHAR_LEO_1920S",
+        "CHAR_ELENA_1920S"
+      ],
+      "prompt": {
+        "subjects": "<Subject 1> is the Chamber of the Golden Scales in <Picture 1>. Reference role: environment and crisis atmosphere anchor. Features to follow exactly: soaring carved black-sandstone chamber now engulfed in swirling clouds of falling black sand piling knee-deep around the central scale altar, warm golden glow from the floating feather contrasting against harsh crimson flashes leaking down the far corridor as the outer door weakens.\n<Subject 2> is Leo in <Picture 2>. Reference role: facial identity and wardrobe anchor ONLY. Features to follow exactly: 23-year-old East Asian man with dust-flecked slicked-back dark hair, dusty white rolled-sleeve shirt, black waistcoat, glowing golden circuit runes pulsing brightly on his right forearm. Discard any casino background of <Picture 2>.\n<Subject 3> is Elena in <Picture 3>. Reference role: facial identity and wardrobe anchor ONLY. Features to follow exactly: 24-year-old woman with windblown wavy dark brown hair, dusty crimson velvet 1920s evening gown, the thin fresh bleeding diagonal cut clearly visible on her lower left cheek catching the golden light, holding her silver dagger. Discard any casino background of <Picture 3>.",
+        "summary": "[reference generation] A nine-second vertical 9:16 emotionally charged breakthrough two-shot amidst swirling black sand in <Subject 1>: as the rising black sand threatens to bury them, <Subject 2>'s gaze locks onto the real bleeding cut on <Subject 3>'s left cheek; struck by a profound realization that pain is the only thing Olympos cannot fake, <Subject 2> voices the truth as <Subject 3> understands instantly, wipes fresh blood from her cheek onto her fingers, and steps toward the empty scale pan.",
+        "retention": "<Subject 1> (appears throughout [Shot 1]): attribute_transfer - exact ancient black-sandstone chamber and floating golden scale of <Picture 1>, now filled with swirling airborne black sand and tense golden-versus-shadow lighting.\n<Subject 2>, <Subject 3> (appear throughout [Shot 1]): identity_and_wardrobe_only - exact faces, dusty 1920s outfits, <Subject 2>'s glowing forearm runes, and <Subject 3>'s vividly clear bleeding left cheek cut from <Picture 2> and <Picture 3>; neither character ever looks at the camera lens.",
+        "detail": "Vertical 9:16 intimate, profound sci-fi drama cinematography, 50mm lens, shallow depth of field isolating <Subject 2> and <Subject 3> amidst drifting curtains of black sand lit warmly by the golden feather glow. Slow, focused handheld push-in that turns chaotic panic into razor-sharp emotional stillness, no cuts. Neither character ever looks at the camera lens.\n\n[Shot 1] Tight medium two-shot facing each other beside the central altar of <Subject 1> as dark sand pours heavily in the blurred background. From zero to two seconds, the ground shudders from a distant breach blast; <Subject 3> winces briefly as a grain of black sand stings the fresh bleeding cut on her lower left cheek.\n\nFrom two to six seconds, <Subject 2>'s eyes catch the vivid drop of real crimson blood glistening on <Subject 3>'s cheek beneath the warm amber light. Everything slows in <Subject 2>'s expression—panic melts into piercing clarity. Looking straight into <Subject 3>'s eyes (never at the camera), <Subject 2> speaks with quiet, resonant conviction and crisp, natural lip-sync.\n\nFrom six to nine seconds, realization dawns fiercely in <Subject 3>'s eyes. Lowering her silver dagger, she lifts her left fingertips deliberately to touch the bleeding cut on her cheek, pulling them away stained with real red blood. Sharing one resolute nod with <Subject 2> as she speaks firmly with clear lip-sync, she pivots purposefully toward the empty stone scale pan.",
+        "sound": "Continuous roaring hiss of pouring black sand and a distant echoing metallic groan from the weakening corridor door at 1 second. From 2.4s to 6.2s, <Subject 2> speaks in a deep, clear, profoundly realized young male voice cutting through the chaos: \"Olympos can fake gold, cities, even memories... everything except real pain. That wound—it's real.\" From 6.6s to 8.8s, <Subject 3> replies in a steady, fiercely resolute young female voice: \"Then let's give it the truth.\""
+      },
+      "subs": [
+        {
+          "from": 2.4,
+          "to": 6.2,
+          "vi": "Olympos có thể làm giả vàng bạc, thành phố, thậm chí cả ký ức... mọi thứ trừ nỗi đau thật. Vết thương đó—là thật."
+        },
+        {
+          "from": 6.6,
+          "to": 8.8,
+          "vi": "Vậy thì hãy trao cho nó sự thật."
+        }
+      ]
+    },
+    {
+      "id": "EP3_SHOT_11",
+      "title": "Giọt Máu Thật & Cán Cân Khai Mở Thánh Điện",
+      "duration": 9,
+      "workflow": "ref2va",
+      "refs": [
+        "ENV_TOMB_CHAMBER_SCALES",
+        "CHAR_ELENA_1920S",
+        "CHAR_LEO_1920S"
+      ],
+      "prompt": {
+        "subjects": "<Subject 1> is the monumental floating golden-and-obsidian balance scale and sealed exit portal inside <Picture 1>. Reference role: central puzzle payoff, transformation, and sanctuary reveal anchor. Features to follow exactly: giant levitating balance scale with glowing golden feather on the left pan and weathered dark stone right pan, soaring black-sandstone columns, and the towering sealed golden-inlaid monolithic doorway behind the altar that splits open to reveal a radiant floating golden crystalline Memory Prism inside a glowing inner sanctuary.\n<Subject 2> is Elena in <Picture 2>. Reference role: facial identity and wardrobe anchor ONLY. Features to follow exactly: 24-year-old woman with wavy dark brown hair, dusty crimson velvet 1920s evening gown, thin bleeding cut on her lower left cheek, extending her right hand stained with fresh red blood toward the empty stone scale pan.\n<Subject 3> is Leo in <Picture 3>. Reference role: facial identity and wardrobe anchor ONLY. Features to follow exactly: 23-year-old East Asian man with slicked-back dark hair, dusty rolled-sleeve white shirt, black waistcoat, glowing golden forearm runes.",
+        "summary": "[reference generation] A nine-second vertical 9:16 triumphant mythic sci-fi payoff shot at the altar of <Subject 1>: <Subject 2> lets a single drop of real crimson blood fall onto the empty stone pan; instead of dissolving, it blazes into pure golden light, smoothly leveling the colossal balance scale with the Golden Feather, freezing the pouring black sand in mid-air, and splitting open the towering sealed portal to unveil a radiant golden Memory Prism.",
+        "retention": "<Subject 1> (appears throughout [Shot 1]): fully_preserved - colossal floating golden-and-obsidian balance scale, golden feather, and towering sealed portal from <Picture 1>, transitioning smoothly from pouring black sand crisis (0s-3s) to suspended golden stillness and an opening radiant sanctuary doorway revealing a floating golden crystalline prism (5s-9s).\n<Subject 2>, <Subject 3> (appear throughout [Shot 1]): identity_and_wardrobe_only - exact faces, dusty 1920s outfits, <Subject 2>'s cheek cut, and <Subject 3>'s glowing forearm runes from <Picture 2> and <Picture 3>; neither character ever looks at the camera lens.",
+        "detail": "Vertical 9:16 transcendent sci-fi adventure cinematography, 28mm lens, breathtaking shift from oppressive swirling black sand and red warning shadows into awe-inspiring radiant amber-gold illumination. Smooth dramatic camera glide starting tight on <Subject 2>'s outstretched hand above the stone pan before sweeping upward into a majestic reveal of the balancing scale and opening portal, no cuts. Neither character ever looks at the camera lens.\n\n[Shot 1] Tight-to-wide continuous cinematic shot at the altar of <Subject 1>. From zero to two and a half seconds, amidst falling black sand, <Subject 2> reaches over the hovering dark stone right pan and lets a single vivid drop of real crimson blood fall from her fingertips onto the carved surface.\n\nAt two and a half seconds, the drop strikes the stone—instead of glitching, concentric rings of pure, luminous golden light ripple smoothly outward across the pan. Instantly, the roaring curtains of black sand pouring around the chamber freeze dead still in mid-air like suspended stars, then dissolve cleanly into harmless golden dust.\n\nFrom four to nine seconds, the camera glides smoothly back and upward past <Subject 2> and <Subject 3> (both gazing upward in awe, never at the camera): the colossal golden-and-obsidian balance scale glides majestically into exact, level equilibrium with the glowing golden feather. A deep resonant chime pulses through the chamber as the towering monolithic golden-inlaid doorway directly behind the scale rumbles and splits open down the middle—pouring warm celestial golden light over their faces and revealing a radiant, slowly rotating golden geometric Memory Prism hovering inside the sanctuary.",
+        "sound": "Roaring pouring sand abruptly drops to breathless silence at 2.6 seconds as the blood hits stone with a single pure, crystalline golden chime. From 3.5s to 6.5s, a deep, majestic harmonic resonance vibrates through the stone chamber as the colossal balance scale clicks cleanly into level equilibrium. From 6.0s to 8.9s, the massive ancient stone portal grinds smoothly open with a resonant rumble, bathed in a soft ethereal crystalline hum emanating from the floating golden prism ahead."
+      },
+      "subs": []
+    },
+    {
+      "id": "EP3_SHOT_12",
+      "title": "Đội Truy Sát Phá Cửa & Bí Mật Lõi Ký Ức",
+      "duration": 9,
+      "workflow": "ref2va",
+      "refs": [
+        "ENV_TOMB_CHAMBER_SCALES",
+        "CHAR_LEO_1920S",
+        "CHAR_ELENA_1920S",
+        "CHAR_MARCUS_1920S"
+      ],
+      "prompt": {
+        "subjects": "<Subject 1> is the opened golden sanctuary inside the Chamber of the Golden Scales in <Picture 1>. Reference role: environment, lighting, and dramatic cliffhanger anchor. Features to follow exactly: colossal ancient black-sandstone chamber now bathed in golden light from the opened sanctuary doorway where a radiant floating golden geometric Memory Prism projects a brief, crystal-clear golden holographic vision in mid-air showing four wired VR chairs inside a cramped rainy apartment—with ONE of the four chairs flashing bright ominous crimson red—before the far rear corridor behind them violently erupts in a blinding crimson plasma explosion as matte-black armored Olympos Enforcers storm through the smoke sweeping sharp red laser sights.\n<Subject 2> is Leo in <Picture 2>. Reference role: facial identity and wardrobe anchor ONLY. Features to follow exactly: 23-year-old East Asian man with slicked-back dark hair, dusty white rolled-sleeve shirt, black waistcoat, glowing golden forearm runes reaching toward the golden Memory Prism.\n<Subject 3> is Elena in <Picture 3>. Reference role: facial identity and wardrobe anchor ONLY. Features to follow exactly: 24-year-old woman with wavy dark brown hair, dusty crimson velvet 1920s evening gown, thin bleeding cut on her lower left cheek, gripping her silver dagger.\n<Subject 4> is Marcus in <Picture 4>. Reference role: facial identity and wardrobe anchor ONLY. Features to follow exactly: 23-year-old man with curly dark hair, round vintage glasses, dusty dark 1920s pinstripe suit.",
+        "summary": "[reference generation] A nine-second vertical 9:16 jaw-dropping sci-fi thriller cliffhanger inside <Subject 1>: stepping toward the floating golden Memory Prism, <Subject 2> freezes in shock as it projects a glowing hologram of their own four real-world VR chairs with one chair pulsing traitor-red; before he can touch it, a violent crimson plasma explosion blows open the far entrance behind them as armored Olympos Enforcers charge in with red laser sights, prompting <Subject 3> to scream for <Subject 2> to grab the prism.",
+        "retention": "<Subject 1> (appears throughout [Shot 1]): attribute_transfer - exact ancient black-sandstone chamber and opened golden portal of <Picture 1>, featuring the glowing floating Memory Prism, crisp holographic apartment-chairs projection (1s-5s), and a violent crimson breach explosion with armored Enforcers and red lasers erupting in the rear background at 5.2 seconds.\n<Subject 2>, <Subject 3>, <Subject 4> (appear throughout [Shot 1]): identity_and_wardrobe_only - exact faces, dusty 1920s outfits, <Subject 2>'s glowing forearm, and <Subject 3>'s bleeding left cheek cut from <Picture 2>-<Picture 4>; none of them ever look at the camera lens.",
+        "detail": "Vertical 9:16 explosive sci-fi mystery cliffhanger cinematography, 28mm lens, breathtaking warm golden hologram glow violently collided with blinding crimson plasma fire and sharp red tactical laser beams slicing across the ancient hall. Smooth dramatic push-in toward the hologram that whips violently into shaky handheld chaos on the explosion, no cuts. No character ever looks at the camera lens.\n\n[Shot 1] Medium-wide shot framing <Subject 2> stepping across the golden threshold toward the radiant floating Memory Prism inside <Subject 1>, with <Subject 3> and <Subject 4> right behind him. From zero to four and a half seconds, as <Subject 2>'s glowing forearm nears the floating prism, a crisp golden-and-cyan holographic projection blooms in mid-air above it: a miniature wireframe of their own cramped apartment and four VR chairs—with one single chair pulsing violently crimson red under glowing runes. <Subject 2>'s eyes widen in stunned disbelief as he whispers softly with natural lip-sync.\n\nAt five seconds, a deafening crimson plasma explosion blasts apart the distant corridor entrance far behind them in a wave of smoke and flying stone shards! Four ominous matte-black armored Olympos Enforcers stride rapidly out of the smoke, snapping razor-sharp red laser sights straight across the chamber toward the trio.\n\nFrom six to nine seconds, <Subject 4> ducks instinctively behind a stone pillar while <Subject 3> spins defensively between the oncoming red lasers and <Subject 2> with her silver dagger raised, shouting fiercely back over her shoulder at <Subject 2> with sharp, urgent lip-sync as <Subject 2>'s hand plunges forward toward the blazing golden Memory Prism.",
+        "sound": "Ethereal crystalline hum of the floating Memory Prism. From 1.5s to 4.6s, <Subject 2> speaks in a hushed, shocked young male voice: \"Wait... that's our apartment. One of our chairs is marked...\" At 5.0 seconds, a massive, shattering crimson plasma detonation blows open the stone door behind them, followed by heavy armored boots stomping on stone and sharp electronic tactical laser lock-on beeps. From 6.2s to 8.8s, <Subject 3> shouts fiercely over the chaos in a commanding young female voice: \"Enforcers! Leo, grab the core—now!\""
+      },
+      "subs": [
+        {
+          "from": 1.5,
+          "to": 4.6,
+          "vi": "Khoan đã... đó là căn hộ của tụi mình. Một trong bốn chiếc ghế bị đánh dấu..."
+        },
+        {
+          "from": 6.2,
+          "to": 8.8,
+          "vi": "Đội truy sát kìa! Leo, lấy lõi ký ức đi—ngay bây giờ!"
+        }
+      ]
+    }
+  ]
+}

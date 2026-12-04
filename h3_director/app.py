@@ -29,7 +29,23 @@ from h3_director.colab_manager import (
     ProfileRuntime,
 )
 from h3_director.comfy_client import ComfyClient, ServerCapabilities
-from h3_director.postprocess import export_srt, extract_last_frame, merge_videos_ffmpeg
+from h3_director.postprocess import (
+    ClipSpec,
+    FONT_PRESETS,
+    SUBTITLE_COLOR_PRESETS,
+    SUBTITLE_POSITION_PRESETS,
+    SubtitleEntry,
+    SubtitleStyle,
+    assemble_video_with_subtitles,
+    build_timeline_subtitles,
+    export_srt,
+    extract_last_frame,
+    merge_videos_ffmpeg,
+    parse_srt,
+    probe_video_info,
+    render_subtitle_on_image,
+    write_srt,
+)
 from h3_director.telegram_notifier import TelegramNotifier
 from h3_director.schema import (
     REQUIRED_PROMPT_KEYS,
@@ -109,6 +125,7 @@ class H3DirectorApp:
         self._last_synced_profile_id: str | None = None
 
         self.cancel_event = threading.Event()
+        self._quick_scan_lock = threading.Lock()
         self.is_running = False
         self._tk_images: list[ImageTk.PhotoImage] = []
         self._asset_preview_img: ImageTk.PhotoImage | None = None
@@ -121,6 +138,10 @@ class H3DirectorApp:
         self.var_outputs_dir = tk.StringVar(value=str(self.outputs_dir))
         self.var_quick_profile = tk.StringVar()
         self.var_quick_gpu = tk.StringVar(value="AUTO")
+        self.var_quick_cu = tk.StringVar(value="⚡ CU: --")
+        self.var_profile_cu_detail = tk.StringVar(
+            value="⚡ Đơn vị điện toán: chưa kiểm tra (bấm '⚡ Kiểm tra đơn vị ĐT (CU)')"
+        )
         self.var_tab_gpu = tk.StringVar(value="AUTO")
         self.var_pool_summary = tk.StringVar(value="⚪ Chưa có GPU kết nối")
         self.var_progress_text = tk.StringVar(value="Sẵn sàng")
@@ -141,7 +162,7 @@ class H3DirectorApp:
 
         # RenderSettings variables
         self.var_sampler_mode = tk.StringVar(value="pika_flex")
-        self.var_megapixels = tk.StringVar(value="0.5")
+        self.var_megapixels = tk.StringVar(value="0.98")
         self.var_ref_size = tk.StringVar(value="match")
         self.var_auto_bg = tk.BooleanVar(value=True)
         self.var_color_bal = tk.BooleanVar(value=True)
@@ -163,6 +184,33 @@ class H3DirectorApp:
         self.var_tg_show_token = tk.BooleanVar(value=False)
         self.var_tg_status = tk.StringVar(value=self._format_telegram_status())
 
+        # Post-processing & VietSub Tab 5 state
+        self._post_clips: list[ClipSpec] = []
+        self._post_subs: list[SubtitleEntry] = []
+        self._post_clip_durations: dict[str, float] = {}
+        self._post_preview_tk_img: ImageTk.PhotoImage | None = None
+        self._post_last_output: pathlib.Path | None = None
+        self._post_running: bool = False
+        self.post_cancel_event = threading.Event()
+
+        self.var_post_burn_sub = tk.BooleanVar(value=True)
+        self.var_post_auto_srt = tk.BooleanVar(value=True)
+        self.var_post_sub_source = tk.StringVar(value="script")
+        self.var_post_srt_path = tk.StringVar(value="")
+        self.var_post_font = tk.StringVar(value="Segoe UI Bold")
+        self.var_post_font_size = tk.StringVar(value="34")
+        self.var_post_color = tk.StringVar(value="Trắng (#FFFFFF)")
+        self.var_post_outline = tk.StringVar(value="3")
+        self.var_post_bg_box = tk.BooleanVar(value=True)
+        self.var_post_position = tk.StringVar(value="Dưới cùng (bottom)")
+        self.var_post_margin_v = tk.StringVar(value="110")
+        self.var_post_crf = tk.StringVar(value="18 - Rất nét (khuyên dùng)")
+        self.var_post_output_path = tk.StringVar(value="")
+        self.var_post_summary = tk.StringVar(value="Chưa có clip nào sẵn sàng.")
+        self.var_sub_edit_start = tk.StringVar(value="0.0")
+        self.var_sub_edit_end = tk.StringVar(value="3.0")
+        self.var_sub_edit_text = tk.StringVar(value="")
+
         self._build_ui()
         self.refresh_profiles_ui()
 
@@ -171,6 +219,7 @@ class H3DirectorApp:
 
         if auto_load and self.root.state() != "withdrawn":
             self._on_quick_connect_all(silent=True)
+            self._on_refresh_usage_all(silent=True)
 
     # ------------------------------------------------------------------
     # UI Construction
@@ -223,6 +272,13 @@ class H3DirectorApp:
             row2, text="⏹ Tắt GPU", command=self._on_quick_stop_gpu
         )
         self.btn_quick_stop.pack(side=tk.LEFT, padx=2)
+        self.lbl_quick_cu = ttk.Label(
+            row2,
+            textvariable=self.var_quick_cu,
+            foreground="#0f766e",
+            font=("Segoe UI", 9, "bold"),
+        )
+        self.lbl_quick_cu.pack(side=tk.LEFT, padx=(6, 4))
         self.lbl_conn = ttk.Label(row2, textvariable=self.var_pool_summary, foreground="#4b5563")
         self.lbl_conn.pack(side=tk.LEFT, padx=(8, 8))
 
@@ -240,7 +296,7 @@ class H3DirectorApp:
             side=tk.RIGHT, padx=4
         )
 
-        # Notebook (4 tabs)
+        # Notebook (5 tabs)
         self.notebook = ttk.Notebook(self.root)
         self.notebook.pack(fill=tk.BOTH, expand=True, padx=10, pady=(0, 6))
 
@@ -248,16 +304,19 @@ class H3DirectorApp:
         self.tab_assets = ttk.Frame(self.notebook, padding=8)
         self.tab_shots = ttk.Frame(self.notebook, padding=8)
         self.tab_settings = ttk.Frame(self.notebook, padding=10)
+        self.tab_postprocess = ttk.Frame(self.notebook, padding=8)
 
         self.notebook.add(self.tab_connections, text="1. Kết nối & GPU (Profiles)")
         self.notebook.add(self.tab_assets, text="2. Ảnh tham chiếu (Assets)")
         self.notebook.add(self.tab_shots, text="3. Danh sách Cảnh & Render (Shots)")
-        self.notebook.add(self.tab_settings, text="4. Cài đặt & Hậu kỳ")
+        self.notebook.add(self.tab_settings, text="4. Cài đặt")
+        self.notebook.add(self.tab_postprocess, text="5. Hậu kỳ & Ghép Video (VietSub)")
 
         self._build_connections_tab()
         self._build_assets_tab()
         self._build_shots_tab()
         self._build_settings_tab()
+        self._build_postprocess_tab()
 
         # Progress + Log area
         bottom = ttk.Frame(self.root, padding=(10, 0, 10, 10))
@@ -298,33 +357,42 @@ class H3DirectorApp:
         tree_frame = ttk.Frame(self.tab_connections)
         tree_frame.pack(fill=tk.BOTH, expand=True, pady=(0, 8))
 
-        cols = ("id", "name", "auth", "gpu_pref", "status", "gpu_real", "url", "task")
+        cols = ("id", "name", "auth", "cu", "gpu_pref", "status", "gpu_real", "url", "task")
         self.tree_profiles = ttk.Treeview(
             tree_frame, columns=cols, show="headings", selectmode="browse"
         )
         self.tree_profiles.heading("id", text="ID")
         self.tree_profiles.heading("name", text="Tên Profile")
         self.tree_profiles.heading("auth", text="Loại / Xác thực")
+        self.tree_profiles.heading("cu", text="Đơn vị ĐT")
         self.tree_profiles.heading("gpu_pref", text="GPU ưu tiên")
         self.tree_profiles.heading("status", text="Trạng thái")
         self.tree_profiles.heading("gpu_real", text="GPU thực tế")
         self.tree_profiles.heading("url", text="URL")
         self.tree_profiles.heading("task", text="Tác vụ đang chạy")
 
-        self.tree_profiles.column("id", width=70)
-        self.tree_profiles.column("name", width=210)
-        self.tree_profiles.column("auth", width=135, anchor=tk.CENTER)
-        self.tree_profiles.column("gpu_pref", width=85, anchor=tk.CENTER)
-        self.tree_profiles.column("status", width=115, anchor=tk.CENTER)
-        self.tree_profiles.column("gpu_real", width=185)
-        self.tree_profiles.column("url", width=175)
-        self.tree_profiles.column("task", width=165)
+        self.tree_profiles.column("id", width=60)
+        self.tree_profiles.column("name", width=185)
+        self.tree_profiles.column("auth", width=125, anchor=tk.CENTER)
+        self.tree_profiles.column("cu", width=120, anchor=tk.CENTER)
+        self.tree_profiles.column("gpu_pref", width=75, anchor=tk.CENTER)
+        self.tree_profiles.column("status", width=105, anchor=tk.CENTER)
+        self.tree_profiles.column("gpu_real", width=165)
+        self.tree_profiles.column("url", width=160)
+        self.tree_profiles.column("task", width=155)
 
         ysb = ttk.Scrollbar(tree_frame, orient=tk.VERTICAL, command=self.tree_profiles.yview)
         self.tree_profiles.configure(yscrollcommand=ysb.set)
         self.tree_profiles.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
         ysb.pack(side=tk.RIGHT, fill=tk.Y)
         self.tree_profiles.bind("<<TreeviewSelect>>", self._on_select_profile)
+
+        ttk.Label(
+            self.tab_connections,
+            textvariable=self.var_profile_cu_detail,
+            foreground="#0f766e",
+            font=("Segoe UI", 9, "bold"),
+        ).pack(anchor=tk.W, pady=(0, 6))
 
         crud_bar = ttk.LabelFrame(
             self.tab_connections, text="Quản lý danh sách Profile", padding=8
@@ -342,6 +410,11 @@ class H3DirectorApp:
         ttk.Button(
             crud_bar, text="✕ Xóa Profile", command=self._on_delete_selected_profile
         ).pack(side=tk.LEFT)
+        ttk.Button(
+            crud_bar,
+            text="⚡ Kiểm tra đơn vị ĐT (CU)",
+            command=lambda: self._on_refresh_usage_all(silent=False),
+        ).pack(side=tk.RIGHT)
 
         conn_bar = ttk.LabelFrame(
             self.tab_connections, text="Điều khiển phiên GPU & Kết nối", padding=8
@@ -902,18 +975,15 @@ class H3DirectorApp:
             foreground="#4b5563",
         ).pack(anchor=tk.W)
 
-        post = ttk.LabelFrame(settings_body, text="Hậu kỳ & Quản lý phiên", padding=12)
+        post = ttk.LabelFrame(settings_body, text="Quản lý phiên dự án", padding=12)
         post.pack(fill=tk.X)
 
         pbtn = ttk.Frame(post)
         pbtn.pack(fill=tk.X)
-        ttk.Button(pbtn, text="📝 Xuất phụ đề .SRT", command=self._on_export_srt).pack(
-            side=tk.LEFT, padx=(0, 8)
-        )
         ttk.Button(
             pbtn,
-            text="🎞 Ghép video hoàn chỉnh (FFmpeg)",
-            command=self._on_merge_videos,
+            text="🎬 Mở Tab Hậu kỳ & Ghép Video (VietSub)",
+            command=lambda: self.notebook.select(self.tab_postprocess),
         ).pack(side=tk.LEFT, padx=(0, 8))
         ttk.Button(
             pbtn,
@@ -925,6 +995,313 @@ class H3DirectorApp:
             text="📂 Mở thư mục output dự án",
             command=lambda: self._open_path(self._project_output_dir()),
         ).pack(side=tk.LEFT)
+
+    def _build_postprocess_tab(self) -> None:
+        paned = ttk.PanedWindow(self.tab_postprocess, orient=tk.HORIZONTAL)
+        paned.pack(fill=tk.BOTH, expand=True)
+
+        left = ttk.Frame(paned, padding=(0, 0, 6, 0))
+        right = ttk.Frame(paned, padding=(6, 0, 0, 0))
+        paned.add(left, weight=3)
+        paned.add(right, weight=2)
+
+        # ---- Left top: Clip sequence ----
+        clips_lf = ttk.LabelFrame(
+            left, text="1. Danh sách phân cảnh ghép thành video dài", padding=8
+        )
+        clips_lf.pack(fill=tk.BOTH, expand=True, pady=(0, 6))
+
+        clips_wrap = ttk.Frame(clips_lf)
+        clips_wrap.pack(fill=tk.BOTH, expand=True)
+
+        clip_cols = ("use", "idx", "id", "title", "dur", "subs", "status")
+        self.tree_post_clips = ttk.Treeview(
+            clips_wrap, columns=clip_cols, show="headings", selectmode="browse", height=7
+        )
+        clip_specs = [
+            ("use", "Ghép", 44, tk.CENTER),
+            ("idx", "#", 32, tk.CENTER),
+            ("id", "Mã cảnh / Clip", 125, tk.W),
+            ("title", "Tiêu đề / File", 210, tk.W),
+            ("dur", "Thời lượng", 78, tk.CENTER),
+            ("subs", "Sub", 44, tk.CENTER),
+            ("status", "Trạng thái", 95, tk.CENTER),
+        ]
+        for col, heading, width, anchor in clip_specs:
+            self.tree_post_clips.heading(col, text=heading)
+            self.tree_post_clips.column(col, width=width, anchor=anchor)
+
+        clip_vsb = ttk.Scrollbar(
+            clips_wrap, orient=tk.VERTICAL, command=self.tree_post_clips.yview
+        )
+        self.tree_post_clips.configure(yscrollcommand=clip_vsb.set)
+        self.tree_post_clips.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        clip_vsb.pack(side=tk.RIGHT, fill=tk.Y)
+        self.tree_post_clips.bind("<<TreeviewSelect>>", self._on_post_clip_select)
+        self.tree_post_clips.bind("<Double-1>", lambda _e: self._on_post_toggle_clip())
+
+        clip_btns = ttk.Frame(clips_lf)
+        clip_btns.pack(fill=tk.X, pady=(6, 2))
+        ttk.Button(
+            clip_btns,
+            text="🔄 Đồng bộ Kịch bản",
+            command=lambda: self.refresh_postprocess_tab(preserve_custom=False),
+        ).pack(side=tk.LEFT, padx=(0, 4))
+        ttk.Button(
+            clip_btns,
+            text="+ Thêm video...",
+            command=self._on_post_add_external_video,
+        ).pack(side=tk.LEFT, padx=2)
+        ttk.Button(
+            clip_btns,
+            text="☑ Bật/Tắt",
+            command=self._on_post_toggle_clip,
+        ).pack(side=tk.LEFT, padx=2)
+        ttk.Button(
+            clip_btns, text="▲", width=3, command=lambda: self._on_post_move_clip(-1)
+        ).pack(side=tk.LEFT, padx=2)
+        ttk.Button(
+            clip_btns, text="▼", width=3, command=lambda: self._on_post_move_clip(1)
+        ).pack(side=tk.LEFT, padx=2)
+        ttk.Button(
+            clip_btns, text="✕ Gỡ", width=6, command=self._on_post_remove_clip
+        ).pack(side=tk.LEFT, padx=2)
+        ttk.Button(
+            clip_btns,
+            text="📂 Mở Output",
+            command=lambda: self._open_path(self._project_output_dir()),
+        ).pack(side=tk.RIGHT)
+
+        ttk.Label(
+            clips_lf, textvariable=self.var_post_summary, foreground="#1d4ed8"
+        ).pack(anchor=tk.W, pady=(2, 0))
+
+        # ---- Left bottom: VietSub timeline & inline editor ----
+        subs_lf = ttk.LabelFrame(
+            left,
+            text="2. Phụ đề VietSub (tự động đồng bộ theo thời lượng video thực)",
+            padding=8,
+        )
+        subs_lf.pack(fill=tk.BOTH, expand=True)
+
+        src_row = ttk.Frame(subs_lf)
+        src_row.pack(fill=tk.X, pady=(0, 6))
+        ttk.Radiobutton(
+            src_row,
+            text="Từ Kịch bản",
+            variable=self.var_post_sub_source,
+            value="script",
+            command=self._on_post_sub_source_changed,
+        ).pack(side=tk.LEFT, padx=(0, 8))
+        ttk.Radiobutton(
+            src_row,
+            text="File .SRT ngoài:",
+            variable=self.var_post_sub_source,
+            value="srt",
+            command=self._on_post_sub_source_changed,
+        ).pack(side=tk.LEFT, padx=(0, 4))
+        ttk.Entry(src_row, textvariable=self.var_post_srt_path, width=24).pack(
+            side=tk.LEFT, fill=tk.X, expand=True, padx=(0, 4)
+        )
+        ttk.Button(
+            src_row, text="Chọn .SRT...", command=self._on_post_browse_srt
+        ).pack(side=tk.LEFT, padx=2)
+        ttk.Button(
+            src_row, text="📝 Xuất .SRT", command=self._on_post_export_srt
+        ).pack(side=tk.LEFT, padx=(4, 0))
+
+        subs_wrap = ttk.Frame(subs_lf)
+        subs_wrap.pack(fill=tk.BOTH, expand=True)
+        sub_cols = ("shot", "start", "end", "text")
+        self.tree_post_subs = ttk.Treeview(
+            subs_wrap, columns=sub_cols, show="headings", selectmode="browse", height=7
+        )
+        for col, heading, width, anchor in [
+            ("shot", "Cảnh", 95, tk.W),
+            ("start", "Từ (s)", 68, tk.CENTER),
+            ("end", "Đến (s)", 68, tk.CENTER),
+            ("text", "Nội dung VietSub", 360, tk.W),
+        ]:
+            self.tree_post_subs.heading(col, text=heading)
+            self.tree_post_subs.column(col, width=width, anchor=anchor)
+        sub_vsb = ttk.Scrollbar(
+            subs_wrap, orient=tk.VERTICAL, command=self.tree_post_subs.yview
+        )
+        self.tree_post_subs.configure(yscrollcommand=sub_vsb.set)
+        self.tree_post_subs.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        sub_vsb.pack(side=tk.RIGHT, fill=tk.Y)
+        self.tree_post_subs.bind("<<TreeviewSelect>>", self._on_post_sub_select)
+
+        edit_row = ttk.Frame(subs_lf)
+        edit_row.pack(fill=tk.X, pady=(6, 0))
+        ttk.Label(edit_row, text="Từ(s):").pack(side=tk.LEFT)
+        ttk.Entry(edit_row, textvariable=self.var_sub_edit_start, width=6).pack(
+            side=tk.LEFT, padx=(2, 6)
+        )
+        ttk.Label(edit_row, text="Đến(s):").pack(side=tk.LEFT)
+        ttk.Entry(edit_row, textvariable=self.var_sub_edit_end, width=6).pack(
+            side=tk.LEFT, padx=(2, 6)
+        )
+        ttk.Label(edit_row, text="VietSub:").pack(side=tk.LEFT)
+        ttk.Entry(edit_row, textvariable=self.var_sub_edit_text).pack(
+            side=tk.LEFT, fill=tk.X, expand=True, padx=(4, 4)
+        )
+        ttk.Button(
+            edit_row, text="💾 Lưu dòng", command=self._on_post_save_sub_row
+        ).pack(side=tk.LEFT, padx=2)
+        ttk.Button(
+            edit_row, text="+ Thêm", command=self._on_post_add_sub_row
+        ).pack(side=tk.LEFT, padx=2)
+        ttk.Button(
+            edit_row, text="✕ Xóa", width=6, command=self._on_post_delete_sub_row
+        ).pack(side=tk.LEFT, padx=(2, 0))
+
+        # ---- Right top: Live VietSub visual preview ----
+        prev_lf = ttk.LabelFrame(
+            right, text="Xem trước VietSub trên khung hình thực", padding=8
+        )
+        prev_lf.pack(fill=tk.BOTH, expand=True, pady=(0, 6))
+
+        prev_box = tk.Frame(prev_lf, bg="#111827", height=290)
+        prev_box.pack(fill=tk.BOTH, expand=True)
+        prev_box.pack_propagate(False)
+        self.lbl_sub_preview = tk.Label(
+            prev_box,
+            bg="#111827",
+            fg="#9ca3af",
+            text="Chưa có khung hình xem trước",
+        )
+        self.lbl_sub_preview.pack(fill=tk.BOTH, expand=True)
+
+        # ---- Right bottom: VietSub styling & Export ----
+        cfg_lf = ttk.LabelFrame(
+            right, text="3. Tùy chỉnh VietSub & Xuất Video Hoàn Chỉnh", padding=8
+        )
+        cfg_lf.pack(fill=tk.X)
+
+        chk_row = ttk.Frame(cfg_lf)
+        chk_row.pack(fill=tk.X, pady=(0, 4))
+        ttk.Checkbutton(
+            chk_row,
+            text="Tự động ghép cứng VietSub vào video",
+            variable=self.var_post_burn_sub,
+        ).pack(anchor=tk.W)
+        ttk.Checkbutton(
+            chk_row,
+            text="Xuất kèm file .SRT đồng bộ theo video dài",
+            variable=self.var_post_auto_srt,
+        ).pack(anchor=tk.W)
+        ttk.Checkbutton(
+            chk_row,
+            text="Nền hộp tối mờ sau phụ đề (dễ đọc)",
+            variable=self.var_post_bg_box,
+        ).pack(anchor=tk.W)
+
+        sgrid = ttk.Frame(cfg_lf)
+        sgrid.pack(fill=tk.X, pady=4)
+        sgrid.columnconfigure(1, weight=1)
+        sgrid.columnconfigure(3, weight=1)
+
+        ttk.Label(sgrid, text="Font chữ:").grid(row=0, column=0, sticky=tk.W, pady=3)
+        cmb_font = ttk.Combobox(
+            sgrid,
+            textvariable=self.var_post_font,
+            values=tuple(FONT_PRESETS.keys()),
+            state="readonly",
+            width=16,
+        )
+        cmb_font.grid(row=0, column=1, sticky=tk.EW, padx=(4, 8), pady=3)
+
+        ttk.Label(sgrid, text="Cỡ chữ:").grid(row=0, column=2, sticky=tk.W, pady=3)
+        ttk.Spinbox(
+            sgrid, from_=18, to=72, width=6, textvariable=self.var_post_font_size
+        ).grid(row=0, column=3, sticky=tk.W, padx=(4, 0), pady=3)
+
+        ttk.Label(sgrid, text="Màu chữ:").grid(row=1, column=0, sticky=tk.W, pady=3)
+        ttk.Combobox(
+            sgrid,
+            textvariable=self.var_post_color,
+            values=tuple(SUBTITLE_COLOR_PRESETS.keys()),
+            state="readonly",
+            width=16,
+        ).grid(row=1, column=1, sticky=tk.EW, padx=(4, 8), pady=3)
+
+        ttk.Label(sgrid, text="Viền chữ:").grid(row=1, column=2, sticky=tk.W, pady=3)
+        ttk.Spinbox(
+            sgrid, from_=0, to=8, width=6, textvariable=self.var_post_outline
+        ).grid(row=1, column=3, sticky=tk.W, padx=(4, 0), pady=3)
+
+        ttk.Label(sgrid, text="Vị trí:").grid(row=2, column=0, sticky=tk.W, pady=3)
+        ttk.Combobox(
+            sgrid,
+            textvariable=self.var_post_position,
+            values=tuple(SUBTITLE_POSITION_PRESETS.keys()),
+            state="readonly",
+            width=16,
+        ).grid(row=2, column=1, sticky=tk.EW, padx=(4, 8), pady=3)
+
+        ttk.Label(sgrid, text="Lề dọc (px):").grid(row=2, column=2, sticky=tk.W, pady=3)
+        ttk.Spinbox(
+            sgrid, from_=20, to=300, increment=10, width=6, textvariable=self.var_post_margin_v
+        ).grid(row=2, column=3, sticky=tk.W, padx=(4, 0), pady=3)
+
+        ttk.Label(sgrid, text="Chất lượng:").grid(row=3, column=0, sticky=tk.W, pady=3)
+        ttk.Combobox(
+            sgrid,
+            textvariable=self.var_post_crf,
+            values=(
+                "16 - Siêu nét",
+                "18 - Rất nét (khuyên dùng)",
+                "21 - Cân bằng",
+                "24 - Nhẹ dung lượng",
+            ),
+            state="readonly",
+            width=22,
+        ).grid(row=3, column=1, columnspan=3, sticky=tk.EW, padx=(4, 0), pady=3)
+
+        out_row = ttk.Frame(cfg_lf)
+        out_row.pack(fill=tk.X, pady=(4, 6))
+        ttk.Label(out_row, text="File xuất:").pack(side=tk.LEFT)
+        ttk.Entry(out_row, textvariable=self.var_post_output_path).pack(
+            side=tk.LEFT, fill=tk.X, expand=True, padx=4
+        )
+        ttk.Button(
+            out_row, text="Chọn...", command=self._on_post_browse_output
+        ).pack(side=tk.LEFT)
+
+        act_row = ttk.Frame(cfg_lf)
+        act_row.pack(fill=tk.X)
+        self.btn_post_render = ttk.Button(
+            act_row,
+            text="🎬 Ghép Video Hoàn Chỉnh (+ VietSub)",
+            command=self._on_post_assemble_video,
+        )
+        self.btn_post_render.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(0, 4))
+        self.btn_post_cancel = ttk.Button(
+            act_row,
+            text="⏹ Hủy",
+            state=tk.DISABLED,
+            command=self._on_post_cancel,
+        )
+        self.btn_post_cancel.pack(side=tk.LEFT, padx=2)
+        self.btn_post_open_result = ttk.Button(
+            act_row,
+            text="▶ Mở Video Kết Quả",
+            command=self._on_post_open_result,
+        )
+        self.btn_post_open_result.pack(side=tk.LEFT, padx=(4, 0))
+
+        for var in (
+            self.var_post_burn_sub,
+            self.var_post_bg_box,
+            self.var_post_font,
+            self.var_post_font_size,
+            self.var_post_color,
+            self.var_post_outline,
+            self.var_post_position,
+            self.var_post_margin_v,
+        ):
+            var.trace_add("write", lambda *_args: self._schedule_post_preview_update())
 
     # ------------------------------------------------------------------
     # Logging & Helpers
@@ -1114,7 +1491,7 @@ class H3DirectorApp:
         try:
             mp = float(self.var_megapixels.get())
         except ValueError:
-            mp = 0.5
+            mp = 0.98
         try:
             action_strength = float(self.var_action_strength.get())
         except ValueError:
@@ -1183,6 +1560,8 @@ class H3DirectorApp:
         self._load_state()
         self.refresh_assets_tree()
         self.refresh_shots_tree()
+        if hasattr(self, "tree_post_clips"):
+            self.refresh_postprocess_tab(preserve_custom=False)
         self.log(
             f"Đã mở kịch bản '{data['project']['title']}' ({len(data['assets'])} assets, {len(data['shots'])} shots)."
         )
@@ -1257,6 +1636,8 @@ class H3DirectorApp:
         elif self.script_data["shots"]:
             self.tree_shots.selection_set("0")
             self._show_shot_details(0)
+        if hasattr(self, "tree_post_clips"):
+            self.refresh_postprocess_tab(preserve_custom=True)
 
     def _reload_state_and_refresh(self) -> None:
         self._load_state()
@@ -2627,6 +3008,7 @@ class H3DirectorApp:
 
             gpu_real = f"{rt.gpu_name} ({rt.vram_gb}GB)" if rt.gpu_name else "-"
             task_txt = rt.current_task or (rt.last_error[:35] if rt.status == "error" else "-")
+            cu_txt = self._format_profile_cu_cell(p, rt)
             self.tree_profiles.insert(
                 "",
                 tk.END,
@@ -2635,6 +3017,7 @@ class H3DirectorApp:
                     p.id,
                     p.name,
                     auth_txt,
+                    cu_txt,
                     p.gpu_choice,
                     status_map.get(rt.status, rt.status),
                     gpu_real,
@@ -2686,6 +3069,91 @@ class H3DirectorApp:
             self.var_pool_summary.set("⚪ Chưa có GPU kết nối")
             self.lbl_conn.configure(foreground="#4b5563")
 
+        self._update_selected_profile_cu_labels()
+
+    @staticmethod
+    def _format_profile_cu_cell(p: ConnectionProfile, rt: ProfileRuntime) -> str:
+        if p.kind == "custom_url":
+            return "N/A"
+        if rt.compute_units is None:
+            return "--"
+        if rt.usage_rate_hourly is not None and rt.usage_rate_hourly > 0.005:
+            return f"{rt.compute_units:.2f} CU ({rt.usage_rate_hourly:.2f}/h)"
+        return f"{rt.compute_units:.2f} CU"
+
+    def _update_selected_profile_cu_labels(self) -> None:
+        pid = self.selected_profile_id
+        if not pid:
+            self.var_quick_cu.set("⚡ CU: --")
+            self.var_profile_cu_detail.set("⚡ Đơn vị điện toán: chưa chọn profile")
+            return
+        p = self.profile_mgr.get_profile(pid)
+        rt = self.profile_mgr.get_runtime(pid)
+        if not p:
+            self.var_quick_cu.set("⚡ CU: --")
+            self.var_profile_cu_detail.set("⚡ Đơn vị điện toán: --")
+            return
+        if p.kind == "custom_url":
+            self.var_quick_cu.set("⚡ CU: N/A")
+            self.var_profile_cu_detail.set(
+                f"⚡ {p.id} ({p.name}): Kết nối URL trực tiếp (không dùng đơn vị điện toán Colab)"
+            )
+            return
+        if rt.compute_units is None:
+            self.var_quick_cu.set("⚡ CU: --")
+            self.var_profile_cu_detail.set(
+                f"⚡ {p.id} ({p.name}): Chưa kiểm tra đơn vị điện toán (bấm '⚡ Kiểm tra đơn vị ĐT (CU)')"
+            )
+            return
+
+        rate = rt.usage_rate_hourly or 0.0
+        active_n = rt.active_assignments if rt.active_assignments is not None else 0
+        if rate > 0.005:
+            self.var_quick_cu.set(f"⚡ {rt.compute_units:.2f} CU ({rate:.2f}/h)")
+        else:
+            self.var_quick_cu.set(f"⚡ {rt.compute_units:.2f} CU")
+
+        ts_note = f" | Cập nhật: {rt.usage_updated_at}" if rt.usage_updated_at else ""
+        self.var_profile_cu_detail.set(
+            f"⚡ {p.id} ({p.name}): Còn lại {rt.compute_units:.2f} đơn vị điện toán chưa sử dụng "
+            f"| Tốc độ tiêu thụ: {rate:.2f}/giờ | Phiên đang chạy: {active_n}{ts_note}"
+        )
+
+    def _refresh_usage_for_profiles_async(
+        self, profile_ids: list[str], silent: bool = False
+    ) -> None:
+        def _worker() -> None:
+            checked = 0
+            for pid in profile_ids:
+                p = self.profile_mgr.get_profile(pid)
+                if not p or p.kind == "custom_url" or not self.profile_mgr.is_authenticated(pid):
+                    continue
+                try:
+                    info = self.profile_mgr.fetch_usage(pid)
+                    checked += 1
+                    self._schedule_refresh_profiles()
+                    if not silent and info.get("supported"):
+                        cu = info["compute_units"]
+                        rate = info.get("usage_rate_hourly") or 0.0
+                        act = info.get("active_assignments") or 0
+                        self.log(
+                            f"[{pid}] Đơn vị điện toán còn lại: {cu:.2f} CU "
+                            f"(tiêu thụ {rate:.2f}/giờ, {act} phiên đang chạy)."
+                        )
+                except Exception as exc:
+                    if not silent:
+                        self.log(f"[{pid}] Không lấy được đơn vị điện toán: {exc}")
+            if not silent and checked == 0:
+                self.log("Chưa có profile Colab đã đăng nhập nào để kiểm tra đơn vị điện toán.")
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def _on_refresh_usage_all(self, silent: bool = False) -> None:
+        pids = [p.id for p in self.profile_mgr.list_profiles()]
+        if not silent:
+            self.log("Đang kiểm tra số đơn vị điện toán Colab còn lại...")
+        self._refresh_usage_for_profiles_async(pids, silent=silent)
+
     def _schedule_refresh_profiles(self) -> None:
         if threading.current_thread() is threading.main_thread():
             self.refresh_profiles_ui()
@@ -2708,6 +3176,7 @@ class H3DirectorApp:
         is_conn = rt.status == "connecting"
         self.btn_cancel_gpu.configure(state=tk.NORMAL if is_conn else tk.DISABLED)
         self.btn_quick_stop.configure(text="✖ Hủy chờ GPU" if is_conn else "⏹ Tắt GPU")
+        self._update_selected_profile_cu_labels()
 
     def _on_quick_profile_selected(self, _event=None) -> None:
         pid = self._quick_selected_profile_id()
@@ -2725,6 +3194,7 @@ class H3DirectorApp:
         is_conn = rt.status == "connecting"
         self.btn_cancel_gpu.configure(state=tk.NORMAL if is_conn else tk.DISABLED)
         self.btn_quick_stop.configure(text="✖ Hủy chờ GPU" if is_conn else "⏹ Tắt GPU")
+        self._update_selected_profile_cu_labels()
 
     def _on_open_create_profile_dialog(self, edit_profile_id: str | None = None) -> tk.Toplevel:
         existing = self.profile_mgr.get_profile(edit_profile_id) if edit_profile_id else None
@@ -2992,6 +3462,7 @@ class H3DirectorApp:
                 )
                 self.pool.notify_change()
                 self._schedule_refresh_profiles()
+                self._refresh_usage_for_profiles_async([pid], silent=True)
                 if res_rt.connect_attempts > 1:
                     self.notifier.notify_complete(
                         title=f"Đã xin & kết nối GPU thành công ({pid})",
@@ -3050,27 +3521,35 @@ class H3DirectorApp:
         self._start_profile_worker(pid, self.var_quick_gpu.get())
 
     def _on_quick_connect_all(self, silent: bool = False) -> None:
-        def _worker() -> None:
-            ok_count = 0
-            for p in self.profile_mgr.list_profiles():
-                rt = self.profile_mgr.get_runtime(p.id)
-                if rt.status in ("ready", "busy"):
-                    ok_count += 1
-                    continue
-                try:
-                    self.profile_mgr.attach_existing(
-                        p.id, on_log=lambda msg: self.log(msg)
-                    )
-                    ok_count += 1
-                except Exception:
-                    pass
-            self.pool.notify_change()
-            self._schedule_refresh_profiles()
+        if not self._quick_scan_lock.acquire(blocking=False):
             if not silent:
-                if ok_count == 0:
-                    self.log("Quét kết nối nhanh: chưa có phiên ComfyUI nào đang chạy sẵn.")
-                else:
-                    self.log(f"Quét kết nối nhanh: đã kết nối {ok_count} phiên ComfyUI sẵn sàng.")
+                self.log("Đang quét kết nối nhanh, vui lòng chờ...")
+            return
+
+        def _worker() -> None:
+            try:
+                ok_count = 0
+                for p in self.profile_mgr.list_profiles():
+                    rt = self.profile_mgr.get_runtime(p.id)
+                    if rt.status in ("ready", "busy"):
+                        ok_count += 1
+                        continue
+                    try:
+                        self.profile_mgr.attach_existing(
+                            p.id, on_log=lambda msg: self.log(msg)
+                        )
+                        ok_count += 1
+                    except Exception:
+                        pass
+                self.pool.notify_change()
+                self._schedule_refresh_profiles()
+                if not silent:
+                    if ok_count == 0:
+                        self.log("Quét kết nối nhanh: chưa có phiên ComfyUI nào đang chạy sẵn.")
+                    else:
+                        self.log(f"Quét kết nối nhanh: đã kết nối {ok_count} phiên ComfyUI sẵn sàng.")
+            finally:
+                self._quick_scan_lock.release()
 
         threading.Thread(target=_worker, daemon=True).start()
 
@@ -3100,6 +3579,7 @@ class H3DirectorApp:
             self.profile_mgr.disconnect(pid, stop_colab_gpu=stop_gpu, on_log=self.log)
             self.pool.notify_change()
             self._schedule_refresh_profiles()
+            self._refresh_usage_for_profiles_async([pid], silent=True)
 
         threading.Thread(target=_worker, daemon=True).start()
         self.root.after(100, self.refresh_profiles_ui)
@@ -3325,6 +3805,13 @@ class H3DirectorApp:
                     f"{wtag}  Chế độ riêng: {SHOT_PRESET_LABEL_BY_KEY.get(preset_key, preset_key)}"
                 )
 
+            if not caps.available_loras:
+                try:
+                    caps = client.inspect_capabilities(timeout=20.0)
+                    rt.caps = caps
+                except Exception:
+                    pass
+
             graph = build_shot_workflow(
                 shot=shot,
                 project=self.script_data["project"],
@@ -3340,8 +3827,14 @@ class H3DirectorApp:
                 shot_settings.megapixels,
             )
             frames = snap_h3_frames(shot["duration"])
+            if graph.get("14", {}).get("class_type") == "ManualSigmas":
+                mode_label = "Pika Flex 6 bước"
+            else:
+                sampler_lbl = graph.get("13", {}).get("inputs", {}).get("sampler_name", "euler")
+                steps_lbl = graph.get("14", {}).get("inputs", {}).get("steps", 20)
+                mode_label = f"{sampler_lbl} {steps_lbl} bước"
             self.log(
-                f"{wtag}  Gửi workflow {shot['workflow']} ({w}x{h}, {frames} frames, seed={seed_val})..."
+                f"{wtag}  Gửi workflow {shot['workflow']} ({w}x{h}, {frames} frames, {mode_label}, seed={seed_val})..."
             )
             prompt_id = client.queue_prompt(graph, client_id=client_id)
 
@@ -4042,59 +4535,591 @@ class H3DirectorApp:
         threading.Thread(target=_coordinator, daemon=True).start()
 
     # ------------------------------------------------------------------
-    # Post-processing Actions
+    # Post-processing & VietSub Tab 5 Actions
     # ------------------------------------------------------------------
-    def _on_export_srt(self) -> None:
-        if not self.script_data:
-            return
-        srt_path = self._project_output_dir() / f"{self._project_id()}_vi.srt"
-        count = export_srt(self.script_data, srt_path)
-        self.log(f"Đã xuất {count} dòng phụ đề -> {srt_path}")
-        messagebox.showinfo("Xuất phụ đề", f"Đã xuất {count} dòng phụ đề:\n{srt_path}")
+    def _default_post_output_path(self) -> pathlib.Path:
+        pid = self._project_id()
+        suffix = "_vietsub_full.mp4" if self.var_post_burn_sub.get() else "_merged.mp4"
+        return self._project_output_dir() / f"{pid}{suffix}"
 
-    def _on_merge_videos(self) -> None:
+    def _current_subtitle_style(self) -> SubtitleStyle:
+        try:
+            fsize = max(14, min(96, int(float(self.var_post_font_size.get()))))
+        except ValueError:
+            fsize = 34
+        try:
+            outline = max(0, min(12, int(float(self.var_post_outline.get()))))
+        except ValueError:
+            outline = 3
+        try:
+            margin_v = max(10, min(400, int(float(self.var_post_margin_v.get()))))
+        except ValueError:
+            margin_v = 110
+
+        return SubtitleStyle(
+            font_name=self.var_post_font.get() or "Segoe UI Bold",
+            font_size=fsize,
+            text_color=SUBTITLE_COLOR_PRESETS.get(self.var_post_color.get(), "#FFFFFF"),
+            outline_color="#000000",
+            outline_width=outline,
+            bg_box=bool(self.var_post_bg_box.get()),
+            bg_opacity=0.55,
+            position=SUBTITLE_POSITION_PRESETS.get(self.var_post_position.get(), "bottom"),
+            margin_v=margin_v,
+        )
+
+    def _current_post_crf(self) -> int:
+        raw = str(self.var_post_crf.get() or "18").strip().split()[0]
+        try:
+            return max(12, min(32, int(raw)))
+        except ValueError:
+            return 18
+
+    def _resolve_shot_output_file(self, shot_id: str) -> pathlib.Path:
+        st = self._get_shot_state(shot_id)
+        out_f = st.get("output_file")
+        if out_f and pathlib.Path(out_f).is_file():
+            return pathlib.Path(out_f)
+        candidate = self._project_output_dir() / f"{shot_id}.mp4"
+        if candidate.is_file():
+            return candidate
+        return pathlib.Path(out_f) if out_f else candidate
+
+    def refresh_postprocess_tab(self, preserve_custom: bool = True) -> None:
         if not self.script_data:
             return
-        paths: list[pathlib.Path] = []
-        missing: list[str] = []
-        for shot in self.script_data["shots"]:
-            st = self._get_shot_state(shot["id"])
-            out_f = st.get("output_file")
-            if out_f and pathlib.Path(out_f).is_file():
-                paths.append(pathlib.Path(out_f))
+
+        shot_by_id = {sh["id"]: sh for sh in self.script_data.get("shots") or []}
+        if preserve_custom and self._post_clips:
+            updated: list[ClipSpec] = []
+            seen_ids: set[str] = set()
+            for clip in self._post_clips:
+                if clip.clip_id in shot_by_id:
+                    sh = shot_by_id[clip.clip_id]
+                    updated.append(
+                        ClipSpec(
+                            clip_id=clip.clip_id,
+                            title=sh.get("title", clip.title),
+                            video_path=self._resolve_shot_output_file(clip.clip_id),
+                            subs=list(sh.get("subs") or []),
+                            nominal_duration=float(sh.get("duration", 0)),
+                            include=clip.include,
+                        )
+                    )
+                    seen_ids.add(clip.clip_id)
+                elif clip.video_path.is_file():
+                    updated.append(clip)
+            for sh in self.script_data.get("shots") or []:
+                sid = sh["id"]
+                if sid not in seen_ids:
+                    updated.append(
+                        ClipSpec(
+                            clip_id=sid,
+                            title=sh.get("title", sid),
+                            video_path=self._resolve_shot_output_file(sid),
+                            subs=list(sh.get("subs") or []),
+                            nominal_duration=float(sh.get("duration", 0)),
+                            include=True,
+                        )
+                    )
+            self._post_clips = updated
+        else:
+            self._post_clips = [
+                ClipSpec(
+                    clip_id=sh["id"],
+                    title=sh.get("title", sh["id"]),
+                    video_path=self._resolve_shot_output_file(sh["id"]),
+                    subs=list(sh.get("subs") or []),
+                    nominal_duration=float(sh.get("duration", 0)),
+                    include=True,
+                )
+                for sh in self.script_data.get("shots") or []
+            ]
+
+        self._post_clip_durations.clear()
+        for clip in self._post_clips:
+            dur = float(clip.nominal_duration or 0.0)
+            if clip.video_path.is_file():
+                try:
+                    dur = float(probe_video_info(clip.video_path)["duration"])
+                except Exception:
+                    pass
+            self._post_clip_durations[clip.clip_id] = dur
+
+        cur_out = self.var_post_output_path.get().strip()
+        if not cur_out or not preserve_custom:
+            self.var_post_output_path.set(str(self._default_post_output_path()))
+
+        self._render_post_clips_tree()
+        if self.var_post_sub_source.get() == "script" or not self._post_subs:
+            self._rebuild_post_subs_from_clips()
+        else:
+            self._render_post_subs_tree()
+            self._update_post_summary()
+        self._schedule_post_preview_update()
+
+    def _render_post_clips_tree(self) -> None:
+        sel = self.tree_post_clips.selection()
+        sel_idx = int(sel[0]) if sel and sel[0].isdigit() else None
+        for iid in self.tree_post_clips.get_children():
+            self.tree_post_clips.delete(iid)
+
+        for idx, clip in enumerate(self._post_clips):
+            exists = clip.video_path.is_file()
+            dur = self._post_clip_durations.get(clip.clip_id, clip.nominal_duration)
+            status = "✓ Sẵn sàng" if exists else "⏳ Chưa có video"
+            self.tree_post_clips.insert(
+                "",
+                tk.END,
+                iid=str(idx),
+                values=(
+                    "☑" if clip.include else "☐",
+                    idx + 1,
+                    clip.clip_id,
+                    clip.title,
+                    f"{dur:.2f}s" if dur > 0 else "-",
+                    len(clip.subs),
+                    status,
+                ),
+            )
+        if sel_idx is not None and self.tree_post_clips.exists(str(sel_idx)):
+            self.tree_post_clips.selection_set(str(sel_idx))
+        elif self._post_clips:
+            self.tree_post_clips.selection_set("0")
+
+    def _rebuild_post_subs_from_clips(self) -> None:
+        if self.var_post_sub_source.get() == "srt":
+            srt_p = pathlib.Path(self.var_post_srt_path.get().strip())
+            if srt_p.is_file():
+                self._post_subs = parse_srt(srt_p)
             else:
-                missing.append(shot["id"])
+                self._post_subs = []
+        else:
+            entries, _ = build_timeline_subtitles(self._post_clips, use_actual_duration=True)
+            self._post_subs = entries
+        self._render_post_subs_tree()
+        self._update_post_summary()
 
+    def _render_post_subs_tree(self) -> None:
+        sel = self.tree_post_subs.selection()
+        sel_idx = int(sel[0]) if sel and sel[0].isdigit() else None
+        for iid in self.tree_post_subs.get_children():
+            self.tree_post_subs.delete(iid)
+
+        for idx, entry in enumerate(self._post_subs):
+            self.tree_post_subs.insert(
+                "",
+                tk.END,
+                iid=str(idx),
+                values=(
+                    entry.shot_id or "-",
+                    f"{entry.start_sec:.2f}",
+                    f"{entry.end_sec:.2f}",
+                    entry.text.replace("\n", " / "),
+                ),
+            )
+        if sel_idx is not None and self.tree_post_subs.exists(str(sel_idx)):
+            self.tree_post_subs.selection_set(str(sel_idx))
+        elif self._post_subs:
+            self.tree_post_subs.selection_set("0")
+            self._on_post_sub_select()
+
+    def _update_post_summary(self) -> None:
+        ready_included = [
+            c for c in self._post_clips if c.include and c.video_path.is_file()
+        ]
+        total_dur = sum(self._post_clip_durations.get(c.clip_id, 0.0) for c in ready_included)
+        self.var_post_summary.set(
+            f"Sẵn sàng ghép: {len(ready_included)}/{len(self._post_clips)} cảnh có video"
+            f" | Tổng thời lượng: {total_dur:.1f}s | {len(self._post_subs)} dòng VietSub"
+        )
+
+    def _on_post_clip_select(self, _event=None) -> None:
+        self._schedule_post_preview_update()
+
+    def _on_post_toggle_clip(self) -> None:
+        sel = self.tree_post_clips.selection()
+        if not sel:
+            return
+        idx = int(sel[0])
+        if 0 <= idx < len(self._post_clips):
+            self._post_clips[idx].include = not self._post_clips[idx].include
+            self._render_post_clips_tree()
+            if self.var_post_sub_source.get() == "script":
+                self._rebuild_post_subs_from_clips()
+            else:
+                self._update_post_summary()
+            self._schedule_post_preview_update()
+
+    def _on_post_move_clip(self, delta: int) -> None:
+        sel = self.tree_post_clips.selection()
+        if not sel:
+            return
+        idx = int(sel[0])
+        target = idx + delta
+        if not (0 <= idx < len(self._post_clips) and 0 <= target < len(self._post_clips)):
+            return
+        self._post_clips[idx], self._post_clips[target] = (
+            self._post_clips[target],
+            self._post_clips[idx],
+        )
+        self._render_post_clips_tree()
+        self.tree_post_clips.selection_set(str(target))
+        if self.var_post_sub_source.get() == "script":
+            self._rebuild_post_subs_from_clips()
+        else:
+            self._update_post_summary()
+
+    def _on_post_add_external_video(self) -> None:
+        paths = filedialog.askopenfilenames(
+            title="Chọn video MP4/MOV thêm vào danh sách ghép",
+            initialdir=str(self._project_output_dir()),
+            filetypes=[("Video files", "*.mp4 *.mov *.mkv *.webm"), ("All files", "*.*")],
+        )
         if not paths:
-            messagebox.showwarning("Chưa có video", "Chưa có cảnh nào được render xong để ghép.")
+            return
+        for raw in paths:
+            vp = pathlib.Path(raw)
+            if not vp.is_file():
+                continue
+            cid = make_unique_id(vp.stem, {c.clip_id for c in self._post_clips})
+            try:
+                dur = float(probe_video_info(vp)["duration"])
+            except Exception:
+                dur = 0.0
+            self._post_clips.append(
+                ClipSpec(
+                    clip_id=cid,
+                    title=vp.name,
+                    video_path=vp,
+                    subs=[],
+                    nominal_duration=dur,
+                    include=True,
+                )
+            )
+            self._post_clip_durations[cid] = dur
+        self._render_post_clips_tree()
+        if self.var_post_sub_source.get() == "script":
+            self._rebuild_post_subs_from_clips()
+        else:
+            self._update_post_summary()
+        self._schedule_post_preview_update()
+
+    def _on_post_remove_clip(self) -> None:
+        sel = self.tree_post_clips.selection()
+        if not sel:
+            return
+        idx = int(sel[0])
+        if 0 <= idx < len(self._post_clips):
+            self._post_clips.pop(idx)
+            self._render_post_clips_tree()
+            if self.var_post_sub_source.get() == "script":
+                self._rebuild_post_subs_from_clips()
+            else:
+                self._update_post_summary()
+
+    def _on_post_sub_source_changed(self) -> None:
+        if self.var_post_sub_source.get() == "srt" and not self.var_post_srt_path.get().strip():
+            self._on_post_browse_srt()
+            return
+        self._rebuild_post_subs_from_clips()
+        self._schedule_post_preview_update()
+
+    def _on_post_browse_srt(self) -> None:
+        path = filedialog.askopenfilename(
+            title="Chọn file phụ đề .SRT",
+            initialdir=str(self._project_output_dir()),
+            filetypes=[("Subtitle SRT", "*.srt"), ("All files", "*.*")],
+        )
+        if not path:
+            if not self.var_post_srt_path.get().strip():
+                self.var_post_sub_source.set("script")
+            return
+        self.var_post_srt_path.set(path)
+        self.var_post_sub_source.set("srt")
+        self._rebuild_post_subs_from_clips()
+        self._schedule_post_preview_update()
+
+    def _on_post_sub_select(self, _event=None) -> None:
+        sel = self.tree_post_subs.selection()
+        if not sel:
+            return
+        idx = int(sel[0])
+        if 0 <= idx < len(self._post_subs):
+            e = self._post_subs[idx]
+            self.var_sub_edit_start.set(f"{e.start_sec:.2f}")
+            self.var_sub_edit_end.set(f"{e.end_sec:.2f}")
+            self.var_sub_edit_text.set(e.text.replace("\n", " | "))
+            self._schedule_post_preview_update()
+
+    def _on_post_save_sub_row(self) -> None:
+        sel = self.tree_post_subs.selection()
+        if not sel:
+            return
+        idx = int(sel[0])
+        if not (0 <= idx < len(self._post_subs)):
+            return
+        try:
+            start = max(0.0, float(self.var_sub_edit_start.get()))
+            end = max(start + 0.2, float(self.var_sub_edit_end.get()))
+        except ValueError:
+            messagebox.showwarning("Sai định dạng", "Thời gian Từ(s) / Đến(s) phải là số.")
+            return
+        text = self.var_sub_edit_text.get().replace(" | ", "\n").strip()
+        if not text:
+            messagebox.showwarning("Thiếu nội dung", "Nội dung VietSub không được để trống.")
+            return
+        self._post_subs[idx].start_sec = round(start, 3)
+        self._post_subs[idx].end_sec = round(end, 3)
+        self._post_subs[idx].text = text
+        self._render_post_subs_tree()
+        self.tree_post_subs.selection_set(str(idx))
+        self._schedule_post_preview_update()
+
+    def _on_post_add_sub_row(self) -> None:
+        try:
+            start = max(0.0, float(self.var_sub_edit_start.get() or 0.0))
+            end = max(start + 0.5, float(self.var_sub_edit_end.get() or (start + 2.5)))
+        except ValueError:
+            start, end = 0.0, 2.5
+        text = (
+            self.var_sub_edit_text.get().replace(" | ", "\n").strip()
+            or "Phụ đề VietSub mới"
+        )
+        self._post_subs.append(
+            SubtitleEntry(start_sec=round(start, 3), end_sec=round(end, 3), text=text, shot_id="CUSTOM")
+        )
+        self._post_subs.sort(key=lambda e: (e.start_sec, e.end_sec))
+        self._render_post_subs_tree()
+        self._update_post_summary()
+        self._schedule_post_preview_update()
+
+    def _on_post_delete_sub_row(self) -> None:
+        sel = self.tree_post_subs.selection()
+        if not sel:
+            return
+        idx = int(sel[0])
+        if 0 <= idx < len(self._post_subs):
+            self._post_subs.pop(idx)
+            self._render_post_subs_tree()
+            self._update_post_summary()
+            self._schedule_post_preview_update()
+
+    def _schedule_post_preview_update(self) -> None:
+        if hasattr(self, "lbl_sub_preview"):
+            self._update_subtitle_preview()
+
+    def _pick_preview_frame_and_text(self) -> tuple[Image.Image, str]:
+        frame: Image.Image | None = None
+        selected_clip: ClipSpec | None = None
+        if hasattr(self, "tree_post_clips"):
+            sel = self.tree_post_clips.selection()
+            if sel and sel[0].isdigit():
+                idx = int(sel[0])
+                if 0 <= idx < len(self._post_clips):
+                    selected_clip = self._post_clips[idx]
+
+        candidates: list[ClipSpec] = []
+        if selected_clip and selected_clip.video_path.is_file():
+            candidates.append(selected_clip)
+        for clip in self._post_clips:
+            if clip.include and clip.video_path.is_file() and clip not in candidates:
+                candidates.append(clip)
+
+        for clip in candidates:
+            try:
+                with VideoFrameReader(clip.video_path) as reader:
+                    info = reader.get_info()
+                    frame = reader.read_frame_pil(max(0, info.frame_count // 2))
+                    if frame is not None:
+                        break
+            except Exception:
+                continue
+
+        if frame is None:
+            ar = (
+                str((self.script_data or {}).get("project", {}).get("aspect_ratio", "9:16"))
+                .strip()
+            )
+            w, h = (960, 540) if ar == "16:9" else (540, 960)
+            frame = Image.new("RGB", (w, h), (22, 28, 38))
+
+        preview_text = ""
+        if hasattr(self, "tree_post_subs"):
+            sel_s = self.tree_post_subs.selection()
+            if sel_s and sel_s[0].isdigit():
+                sidx = int(sel_s[0])
+                if 0 <= sidx < len(self._post_subs):
+                    preview_text = self._post_subs[sidx].text
+        if not preview_text and self._post_subs:
+            preview_text = self._post_subs[0].text
+        if not preview_text:
+            preview_text = "Khoan đã... cánh tay tôi đang mở khóa cánh cổng."
+        return frame, preview_text
+
+    def _update_subtitle_preview(self) -> None:
+        if not hasattr(self, "lbl_sub_preview"):
+            return
+        frame, sub_text = self._pick_preview_frame_and_text()
+        if self.var_post_burn_sub.get():
+            rendered = render_subtitle_on_image(frame, sub_text, self._current_subtitle_style())
+        else:
+            rendered = frame.convert("RGB")
+        rendered.thumbnail((240, 280), Image.Resampling.LANCZOS)
+        tk_img = ImageTk.PhotoImage(rendered)
+        self._post_preview_tk_img = tk_img
+        self.lbl_sub_preview.configure(image=tk_img, text="")
+
+    def _on_post_browse_output(self) -> None:
+        cur = pathlib.Path(
+            self.var_post_output_path.get().strip() or self._default_post_output_path()
+        )
+        path = filedialog.asksaveasfilename(
+            title="Chọn đường dẫn lưu video hoàn chỉnh",
+            initialdir=str(cur.parent),
+            initialfile=cur.name,
+            defaultextension=".mp4",
+            filetypes=[("MP4 Video", "*.mp4"), ("All files", "*.*")],
+        )
+        if path:
+            self.var_post_output_path.set(path)
+
+    def _on_post_open_result(self) -> None:
+        target = self._post_last_output
+        if target is None or not target.is_file():
+            raw = self.var_post_output_path.get().strip()
+            if raw:
+                target = pathlib.Path(raw)
+        if target is None or not target.is_file():
+            messagebox.showinfo(
+                "Chưa có video kết quả",
+                "Chưa tìm thấy file video hoàn chỉnh. Hãy bấm 'Ghép Video Hoàn Chỉnh' trước.",
+            )
+            return
+        try:
+            os.startfile(str(target))
+        except Exception as exc:
+            messagebox.showerror("Lỗi mở video", f"Không thể mở file:\n{exc}")
+
+    def _on_post_cancel(self) -> None:
+        self.post_cancel_event.set()
+        self.log("[Hậu kỳ] Đang yêu cầu hủy quá trình ghép video...")
+
+    def _set_post_running_ui(self, busy: bool) -> None:
+        self._post_running = busy
+        if hasattr(self, "btn_post_render"):
+            self.btn_post_render.configure(state=tk.DISABLED if busy else tk.NORMAL)
+        if hasattr(self, "btn_post_cancel"):
+            self.btn_post_cancel.configure(state=tk.NORMAL if busy else tk.DISABLED)
+
+    def _on_post_export_srt(self) -> None:
+        if not self.script_data:
+            return
+        entries = list(self._post_subs)
+        if not entries and self._post_clips:
+            entries, _ = build_timeline_subtitles(self._post_clips, use_actual_duration=True)
+        srt_path = self._project_output_dir() / f"{self._project_id()}_vi.srt"
+        if entries:
+            count = write_srt(entries, srt_path)
+        else:
+            count = export_srt(self.script_data, srt_path)
+        self.log(f"[Hậu kỳ] Đã xuất {count} dòng VietSub đồng bộ -> {srt_path}")
+        messagebox.showinfo("Xuất phụ đề", f"Đã xuất {count} dòng VietSub:\n{srt_path}")
+
+    def _on_post_assemble_video(self) -> None:
+        if self._post_running:
+            messagebox.showwarning("Đang xử lý", "Quá trình ghép video hậu kỳ đang chạy.")
+            return
+        if not self._post_clips and self.script_data:
+            self.refresh_postprocess_tab(preserve_custom=False)
+
+        included = [c for c in self._post_clips if c.include]
+        ready = [c for c in included if c.video_path.is_file()]
+        missing = [c.clip_id for c in included if not c.video_path.is_file()]
+        if not ready:
+            messagebox.showwarning(
+                "Chưa có video",
+                "Chưa có phân cảnh nào đã render xong để ghép thành video dài.",
+            )
             return
         if missing:
             cont = messagebox.askyesno(
                 "Thiếu một số cảnh",
-                f"Các cảnh sau chưa có video: {', '.join(missing)}.\nBạn có muốn ghép {len(paths)} cảnh hiện có không?",
+                f"Các cảnh sau chưa có video: {', '.join(missing)}.\n"
+                f"Bạn có muốn ghép {len(ready)} cảnh hiện có (+ VietSub) không?",
             )
             if not cont:
                 return
 
-        merged_path = self._project_output_dir() / f"{self._project_id()}_merged.mp4"
-        ok, msg = merge_videos_ffmpeg(paths, merged_path)
-        self.log(msg)
-        if ok:
-            self.notifier.notify_complete(
-                title="Ghép video hoàn chỉnh (FFmpeg)",
-                details=msg,
-                project_name=self._project_display_name(),
-                on_log=self.log,
-            )
-            messagebox.showinfo("Ghép video thành công", msg)
+        burn_sub = bool(self.var_post_burn_sub.get())
+        auto_srt = bool(self.var_post_auto_srt.get())
+        out_raw = self.var_post_output_path.get().strip()
+        out_mp4 = pathlib.Path(out_raw) if out_raw else self._default_post_output_path()
+        srt_out = out_mp4.with_suffix(".srt") if auto_srt else None
+        style = self._current_subtitle_style()
+        crf = self._current_post_crf()
+
+        if self.var_post_sub_source.get() == "srt" or missing:
+            if self.var_post_sub_source.get() == "srt":
+                entries = list(self._post_subs)
+            else:
+                entries, _ = build_timeline_subtitles(ready, use_actual_duration=True)
         else:
-            self.notifier.notify_error(
-                title="Lỗi ghép video (FFmpeg)",
-                error_msg=msg,
-                project_name=self._project_display_name(),
-                on_log=self.log,
+            entries = list(self._post_subs)
+
+        self.post_cancel_event.clear()
+        self._set_post_running_ui(True)
+        self._set_progress(0.0, "Đang chuẩn bị ghép video hậu kỳ...")
+        self.log(
+            f"[Hậu kỳ] Bắt đầu ghép {len(ready)} cảnh"
+            f" ({'gắn cứng VietSub' if (burn_sub and entries) else 'không gắn sub'}) -> {out_mp4}"
+        )
+
+        def _worker() -> None:
+            ok, msg = assemble_video_with_subtitles(
+                ready,
+                out_mp4,
+                burn_subtitles=burn_sub,
+                subtitle_entries=entries,
+                subtitle_style=style,
+                export_srt_path=srt_out,
+                crf=crf,
+                on_progress=self._set_progress,
+                cancel_event=self.post_cancel_event,
             )
-            messagebox.showerror("Ghép video thất bại", msg)
+
+            def _finish() -> None:
+                self._set_post_running_ui(False)
+                self.log(msg)
+                if ok:
+                    self._post_last_output = out_mp4
+                    self.notifier.notify_complete(
+                        title="Ghép video & VietSub hoàn tất",
+                        details=msg,
+                        project_name=self._project_display_name(),
+                        on_log=self.log,
+                    )
+                    messagebox.showinfo("Hậu kỳ hoàn tất", msg)
+                else:
+                    self._set_progress(0.0, "Hậu kỳ dừng / hủy")
+                    if not self.post_cancel_event.is_set():
+                        self.notifier.notify_error(
+                            title="Lỗi ghép video hậu kỳ",
+                            error_msg=msg,
+                            project_name=self._project_display_name(),
+                            on_log=self.log,
+                        )
+                        messagebox.showerror("Ghép video thất bại", msg)
+
+            self.root.after(0, _finish)
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def _on_export_srt(self) -> None:
+        self._on_post_export_srt()
+
+    def _on_merge_videos(self) -> None:
+        self._on_post_assemble_video()
 
 
 def main() -> None:

@@ -18,6 +18,10 @@ import websocket
 from PIL import Image, ImageOps
 
 
+class ComfyConnectionLostError(ConnectionError):
+    """ComfyUI was unreachable for too many consecutive status polls."""
+
+
 @dataclasses.dataclass
 class ServerCapabilities:
     """Detected ComfyUI model checkpoints, LoRAs, and custom nodes."""
@@ -118,14 +122,17 @@ class ComfyClient:
         return len(running), len(pending)
 
     def _get_node_info(self, node_type: str, timeout: float = 8.0) -> dict[str, Any] | None:
-        try:
-            resp = self._session.get(self._url(f"/object_info/{node_type}"), timeout=timeout)
-            if resp.status_code != 200:
-                return None
-            data = resp.json()
-            return data.get(node_type) if isinstance(data, dict) else None
-        except Exception:
-            return None
+        for attempt in range(2):
+            try:
+                resp = self._session.get(self._url(f"/object_info/{node_type}"), timeout=timeout)
+                if resp.status_code != 200:
+                    return None
+                data = resp.json()
+                return data.get(node_type) if isinstance(data, dict) else None
+            except Exception:
+                if attempt == 0:
+                    time.sleep(0.8)
+        return None
 
     def inspect_capabilities(self, timeout: float = 10.0) -> ServerCapabilities:
         """Inspect installed weights, LoRAs, and Pro custom nodes on the ComfyUI server."""
@@ -330,7 +337,7 @@ class ComfyClient:
         resp = self._session.post(
             self._url("/prompt"),
             json={"prompt": prompt_graph, "client_id": client_id},
-            timeout=30,
+            timeout=60,
         )
         if resp.status_code != 200:
             raise RuntimeError(f"ComfyUI từ chối prompt ({resp.status_code}): {resp.text}")
@@ -349,8 +356,10 @@ class ComfyClient:
         except Exception:
             pass
 
-    def _collect_outputs_from_history(self, prompt_id: str) -> list[dict[str, Any]] | None:
-        resp = self._session.get(self._url(f"/history/{prompt_id}"), timeout=15)
+    def _collect_outputs_from_history(
+        self, prompt_id: str, timeout: float = 30.0
+    ) -> list[dict[str, Any]] | None:
+        resp = self._session.get(self._url(f"/history/{prompt_id}"), timeout=timeout)
         if resp.status_code != 200:
             return None
         hist = resp.json()
@@ -393,11 +402,34 @@ class ComfyClient:
 
         deadline = time.monotonic() + timeout_sec
         ws = None
+        next_ws_retry = 0.0
         try:
-            ws = websocket.create_connection(ws_url, timeout=1.0)
-            ws.settimeout(1.0)
+            ws = websocket.create_connection(ws_url, timeout=10.0)
+            ws.settimeout(2.0)
         except Exception:
             ws = None
+            next_ws_retry = time.monotonic() + 15.0
+
+        last_history_poll = time.monotonic()
+        consecutive_poll_errors = 0
+        max_poll_errors = 10
+
+        def _poll_history_safe() -> list[dict[str, Any]] | None:
+            nonlocal consecutive_poll_errors, last_history_poll
+            last_history_poll = time.monotonic()
+            try:
+                res = self._collect_outputs_from_history(prompt_id, timeout=30.0)
+                consecutive_poll_errors = 0
+                return res
+            except (InterruptedError, RuntimeError):
+                raise
+            except requests.RequestException as exc:
+                consecutive_poll_errors += 1
+                if consecutive_poll_errors >= max_poll_errors:
+                    raise ComfyConnectionLostError(
+                        f"Mất kết nối tới ComfyUI ({consecutive_poll_errors} lần liên tiếp): {exc}"
+                    ) from exc
+                return None
 
         try:
             while time.monotonic() < deadline:
@@ -408,6 +440,7 @@ class ComfyClient:
                 if ws is not None:
                     try:
                         raw_msg = ws.recv()
+                        consecutive_poll_errors = 0
                         if isinstance(raw_msg, str):
                             msg = json.loads(raw_msg)
                             mtype = msg.get("type")
@@ -422,13 +455,13 @@ class ComfyClient:
                             elif mtype == "executing" and mdata.get("prompt_id") == prompt_id:
                                 node_id = mdata.get("node")
                                 if node_id is None:
-                                    res = self._collect_outputs_from_history(prompt_id)
+                                    res = _poll_history_safe()
                                     if res is not None:
                                         return res
                                 elif on_progress:
                                     on_progress(0, 0, str(node_id))
                             elif mtype == "execution_success" and mdata.get("prompt_id") == prompt_id:
-                                res = self._collect_outputs_from_history(prompt_id)
+                                res = _poll_history_safe()
                                 if res is not None:
                                     return res
                             elif mtype == "execution_error" and mdata.get("prompt_id") == prompt_id:
@@ -436,22 +469,37 @@ class ComfyClient:
                                     f"Lỗi thực thi tại node {mdata.get('node_type')}: {mdata.get('exception_message')}"
                                 )
                     except websocket.WebSocketTimeoutException:
-                        res = self._collect_outputs_from_history(prompt_id)
-                        if res is not None:
-                            return res
-                    except (InterruptedError, RuntimeError):
+                        if (time.monotonic() - last_history_poll) >= 8.0:
+                            res = _poll_history_safe()
+                            if res is not None:
+                                return res
+                    except (InterruptedError, RuntimeError, ComfyConnectionLostError):
                         raise
                     except Exception:
+                        # Progress WebSocket dropped (e.g. WinError 10053 via local proxy):
+                        # never fail the shot; fall back to HTTP polling and reconnect later.
                         try:
                             ws.close()
                         except Exception:
                             pass
                         ws = None
+                        next_ws_retry = time.monotonic() + 5.0
                 else:
-                    res = self._collect_outputs_from_history(prompt_id)
+                    res = _poll_history_safe()
                     if res is not None:
                         return res
-                    time.sleep(2.0)
+                    if time.monotonic() >= next_ws_retry:
+                        try:
+                            ws = websocket.create_connection(ws_url, timeout=10.0)
+                            ws.settimeout(2.0)
+                        except Exception:
+                            ws = None
+                            next_ws_retry = time.monotonic() + 15.0
+                    if ws is None:
+                        if cancel_event:
+                            cancel_event.wait(3.0)
+                        else:
+                            time.sleep(3.0)
 
             raise TimeoutError(f"Quá thời gian chờ ({timeout_sec}s) cho prompt {prompt_id}.")
         finally:
