@@ -19,6 +19,8 @@ REQUIRED_PROMPT_KEYS = ("subjects", "summary", "retention", "detail", "sound")
 RETENTION_NO_AUDIO_LINE = "No audio reference is used in this generation."
 PICTURE_TAG_RE = re.compile(r"<Picture\s+(\d+)>")
 VIDEO_TAG_RE = re.compile(r"<Video\s+(\d+)>")
+FRAME_REF_PREFIX = "@FRAME:"
+VIDEO_SEARCH_EXTENSIONS = (".mp4", ".mkv", ".mov", ".webm")
 VALID_ACTION_PRESETS = (
     "default",
     "dialogue_fast",
@@ -57,6 +59,286 @@ def compute_resolution(
     return w_snap, h_snap
 
 
+def validate_frame_selector(value: Any) -> tuple[str, Any]:
+    """Validate a frame selector (frame index, time_sec, percentage, or keyword) and normalize it."""
+    if isinstance(value, bool) or value is None:
+        raise ValueError(f"Mốc frame không hợp lệ: '{value}'")
+    if isinstance(value, int):
+        return ("frame", int(value))
+    if isinstance(value, float):
+        if not math.isfinite(value):
+            raise ValueError(f"Mốc thời gian không hợp lệ: '{value}'")
+        return ("time_sec", float(value))
+    if isinstance(value, str):
+        text = value.strip().lower()
+        if not text:
+            raise ValueError("Mốc frame không được để trống.")
+        if text in ("first", "start", "middle", "mid", "last", "end"):
+            return ("position", text)
+        if text.endswith("%"):
+            num_str = text[:-1].strip()
+            try:
+                pct = float(num_str)
+            except ValueError as exc:
+                raise ValueError(f"Mốc phần trăm không hợp lệ: '{value}'") from exc
+            if not math.isfinite(pct):
+                raise ValueError(f"Mốc phần trăm không hợp lệ: '{value}'")
+            return ("position", text)
+        if text.endswith("s"):
+            num_str = text[:-1].strip()
+            try:
+                sec = float(num_str)
+            except ValueError as exc:
+                raise ValueError(f"Mốc giây không hợp lệ: '{value}'") from exc
+            if not math.isfinite(sec):
+                raise ValueError(f"Mốc giây không hợp lệ: '{value}'")
+            return ("time_sec", float(sec))
+        if text.endswith("f"):
+            num_str = text[:-1].strip()
+            try:
+                return ("frame", int(num_str))
+            except ValueError as exc:
+                raise ValueError(f"Mốc frame không hợp lệ: '{value}'") from exc
+        try:
+            return ("frame", int(text))
+        except ValueError as exc:
+            raise ValueError(f"Mốc frame không hợp lệ: '{value}'") from exc
+    raise ValueError(f"Mốc frame không hợp lệ: '{value}'")
+
+
+def parse_frame_ref(ref_id: str) -> dict[str, Any] | None:
+    """Parse `@FRAME:<source>[:<selector>]` into a normalized dict, or return None if not a frame ref."""
+    if not isinstance(ref_id, str):
+        return None
+    stripped = ref_id.strip()
+    if not stripped.upper().startswith(FRAME_REF_PREFIX):
+        return None
+
+    rest = stripped[len(FRAME_REF_PREFIX) :].strip()
+    explicit_shot = False
+    if rest.lower().startswith("shot:"):
+        explicit_shot = True
+        rest = rest[5:].strip()
+
+    idx = rest.rfind(":")
+    if idx > 1:
+        source = rest[:idx].strip()
+        selector = rest[idx + 1 :].strip()
+    else:
+        source = rest
+        selector = "last"
+
+    result: dict[str, Any] = {
+        "source": source,
+        "explicit_shot": explicit_shot,
+        "selector_raw": selector,
+        "error": None,
+    }
+    if not source:
+        result["error"] = "Thiếu nguồn video trong thẻ @FRAME."
+        return result
+
+    try:
+        kind, norm_val = validate_frame_selector(selector)
+        result[kind] = norm_val
+    except ValueError as exc:
+        result["error"] = str(exc)
+    return result
+
+
+def normalize_from_video(raw: Any) -> dict[str, Any] | None:
+    """Normalize an asset's `from_video` specification (dict or string) without failing on bad selectors."""
+    if raw is None:
+        return None
+    if isinstance(raw, str):
+        parsed = parse_frame_ref(raw)
+        if parsed is not None:
+            out: dict[str, Any] = {
+                "source": (
+                    f"shot:{parsed['source']}"
+                    if parsed.get("explicit_shot") and parsed.get("source")
+                    else parsed.get("source", "")
+                ),
+            }
+            for k in ("frame", "time_sec", "position"):
+                if k in parsed:
+                    out[k] = parsed[k]
+            if "frame" not in out and "time_sec" not in out and "position" not in out:
+                out["position"] = parsed.get("selector_raw") or "last"
+            return out
+        return {"source": raw.strip(), "position": "last"}
+
+    if not isinstance(raw, dict):
+        return None
+
+    out = dict(raw)
+    source = str(out.get("source") or "").strip()
+    if not source and out.get("shot") is not None:
+        shot_val = str(out.pop("shot")).strip()
+        source = f"shot:{shot_val}" if shot_val else ""
+    elif not source and out.get("video") is not None:
+        source = str(out.pop("video")).strip()
+    else:
+        out.pop("shot", None)
+        out.pop("video", None)
+    out["source"] = source
+
+    raw_key: str | None = None
+    raw_val: Any = None
+    if out.get("frame") is not None:
+        raw_key, raw_val = "frame", out["frame"]
+    elif out.get("time_sec") is not None:
+        raw_key, raw_val = "time_sec", out["time_sec"]
+    elif out.get("time") is not None:
+        raw_key, raw_val = "time", out.pop("time")
+    elif out.get("position") is not None:
+        raw_key, raw_val = "position", out["position"]
+    elif out.get("at") is not None:
+        raw_key, raw_val = "at", out.pop("at")
+
+    if raw_key is None:
+        out["position"] = "last"
+        return out
+
+    try:
+        kind, norm_val = validate_frame_selector(raw_val)
+        for k in ("frame", "time_sec", "position"):
+            out.pop(k, None)
+        out[kind] = norm_val
+    except ValueError:
+        target_key = "time_sec" if raw_key == "time" else ("position" if raw_key == "at" else raw_key)
+        out[target_key] = raw_val
+    return out
+
+
+def format_from_video_label(spec: dict[str, Any]) -> str:
+    """Format a concise human-readable label for a `from_video` or parsed `@FRAME` spec."""
+    src = str(spec.get("source") or "").strip()
+    if src.lower().startswith("shot:"):
+        src = src[5:].strip()
+    elif src and ("/" in src or "\\" in src):
+        src = pathlib.Path(src).name
+
+    if spec.get("frame") is not None:
+        sel = f"f{spec['frame']}"
+    elif spec.get("time_sec") is not None:
+        sel = f"{spec['time_sec']}s"
+    elif spec.get("time") is not None:
+        sel = f"{spec['time']}s"
+    elif spec.get("position") is not None:
+        sel = str(spec["position"])
+    elif spec.get("at") is not None:
+        sel = str(spec["at"])
+    elif spec.get("selector_raw") is not None:
+        sel = str(spec["selector_raw"])
+    else:
+        sel = "last"
+
+    return f"{src} @ {sel}" if src else sel
+
+
+def extract_source_shot_id(
+    source: str, shot_ids: set[str], explicit_shot: bool = False
+) -> str | None:
+    """Return the referenced project shot_id if `source` targets a shot, otherwise None."""
+    src = str(source or "").strip()
+    if not src:
+        return None
+    if src.lower().startswith("shot:"):
+        return src[5:].strip()
+    if explicit_shot:
+        return src
+    if src in shot_ids:
+        return src
+    return None
+
+
+def resolve_video_source_path(
+    source: str,
+    assets_dir: pathlib.Path,
+    outputs_dir: pathlib.Path | None = None,
+    project_id: str | None = None,
+    shot_state_map: dict[str, dict[str, Any]] | None = None,
+    project_shot_ids: set[str] | None = None,
+    explicit_shot: bool = False,
+) -> tuple[pathlib.Path | None, str | None]:
+    """Resolve a `from_video` / `@FRAME` source into `(video_path_or_none, source_shot_id_or_none)`."""
+    shot_ids = project_shot_ids or set()
+    src_shot_id = extract_source_shot_id(source, shot_ids, explicit_shot=explicit_shot)
+    eff_outputs = outputs_dir if outputs_dir is not None else (assets_dir.parent / "outputs")
+
+    if src_shot_id is not None:
+        if shot_state_map and src_shot_id in shot_state_map:
+            out_file = str(shot_state_map[src_shot_id].get("output_file") or "").strip()
+            if out_file:
+                p = pathlib.Path(out_file)
+                if p.is_file():
+                    return p, src_shot_id
+        if project_id:
+            proj_out_dir = eff_outputs / project_id
+            for ext in VIDEO_SEARCH_EXTENSIONS:
+                cand = proj_out_dir / f"{src_shot_id}{ext}"
+                if cand.is_file():
+                    return cand, src_shot_id
+        return None, src_shot_id
+
+    raw = str(source or "").strip()
+    if not raw:
+        return None, None
+    cand = pathlib.Path(raw)
+    if cand.is_absolute():
+        return cand, None
+
+    search_roots: list[pathlib.Path] = []
+    if project_id:
+        search_roots.append(eff_outputs / project_id)
+    search_roots.append(eff_outputs)
+    search_roots.append(eff_outputs.parent)
+    if project_id:
+        search_roots.append(assets_dir / project_id)
+    search_roots.append(assets_dir)
+
+    for root in search_roots:
+        p = root / cand
+        if p.is_file():
+            return p, None
+
+    return (eff_outputs / cand), None
+
+
+def get_shot_dependencies(
+    shot: dict[str, Any],
+    shot_idx: int,
+    shots: list[dict[str, Any]],
+    assets: dict[str, dict[str, Any]],
+) -> set[str]:
+    """Return all internal project shot IDs that `shot` depends on for frame extraction."""
+    shot_ids = {str(s.get("id", "")) for s in shots if s.get("id")}
+    deps: set[str] = set()
+    for ref_id in shot.get("refs") or []:
+        if ref_id == "@PREV_LAST_FRAME":
+            if shot_idx > 0 and shots[shot_idx - 1].get("id"):
+                deps.add(str(shots[shot_idx - 1]["id"]))
+            continue
+        parsed = parse_frame_ref(ref_id)
+        if parsed is not None:
+            src_sid = extract_source_shot_id(
+                parsed.get("source", ""),
+                shot_ids,
+                explicit_shot=bool(parsed.get("explicit_shot")),
+            )
+            if src_sid:
+                deps.add(src_sid)
+            continue
+        info = assets.get(ref_id)
+        if info and isinstance(info.get("from_video"), dict):
+            fv = info["from_video"]
+            src_sid = extract_source_shot_id(str(fv.get("source", "")), shot_ids)
+            if src_sid:
+                deps.add(src_sid)
+    return deps
+
+
 def normalize_asset_v1(raw_asset: dict[str, Any]) -> dict[str, Any]:
     """Normalize a single v1.0 asset dictionary."""
     asset = dict(raw_asset)
@@ -71,6 +353,12 @@ def normalize_asset_v1(raw_asset: dict[str, Any]) -> dict[str, Any]:
         asset["remove_bg"] = bool(asset["remove_bg"])
     if "edit_refs" in asset and isinstance(asset["edit_refs"], list):
         asset["edit_refs"] = [str(x) for x in asset["edit_refs"] if str(x).strip()]
+    if "from_video" in raw_asset:
+        fv = normalize_from_video(raw_asset.get("from_video"))
+        if fv is not None:
+            asset["from_video"] = fv
+        else:
+            asset.pop("from_video", None)
     return asset
 
 
@@ -357,10 +645,67 @@ def extract_picture_indices(prompt_dict: dict[str, Any]) -> set[int]:
     return {int(m) for m in PICTURE_TAG_RE.findall(combined)}
 
 
+def _validate_from_video_spec(
+    spec: dict[str, Any],
+    assets_dir: pathlib.Path,
+    outputs_dir: pathlib.Path,
+    project_id: str | None,
+    shot_ids: set[str],
+    shot_state_map: dict[str, dict[str, Any]] | None,
+    explicit_shot: bool = False,
+) -> tuple[str | None, str | None]:
+    """Validate a `from_video` or parsed `@FRAME` spec. Returns `(error_msg_or_none, source_shot_id_or_none)`."""
+    if spec.get("error"):
+        return str(spec["error"]), None
+
+    source = str(spec.get("source") or "").strip()
+    if not source:
+        return "Thiếu trường 'source' trong khai báo from_video.", None
+
+    raw_sel: Any = None
+    if spec.get("frame") is not None:
+        raw_sel = spec["frame"]
+    elif spec.get("time_sec") is not None:
+        raw_sel = spec["time_sec"]
+    elif spec.get("time") is not None:
+        raw_sel = spec["time"]
+    elif spec.get("position") is not None:
+        raw_sel = spec["position"]
+    elif spec.get("at") is not None:
+        raw_sel = spec["at"]
+
+    if raw_sel is not None:
+        try:
+            validate_frame_selector(raw_sel)
+        except ValueError as exc:
+            return str(exc), None
+
+    v_path, src_shot_id = resolve_video_source_path(
+        source=source,
+        assets_dir=assets_dir,
+        outputs_dir=outputs_dir,
+        project_id=project_id,
+        shot_state_map=shot_state_map,
+        project_shot_ids=shot_ids,
+        explicit_shot=explicit_shot,
+    )
+    if src_shot_id is not None:
+        if src_shot_id not in shot_ids:
+            return f"Nguồn video trỏ tới cảnh không tồn tại trong kịch bản: '{src_shot_id}'.", src_shot_id
+        return None, src_shot_id
+
+    if v_path is None or not v_path.is_file():
+        return f"Không tìm thấy file video nguồn '{source}'.", None
+    return None, None
+
+
 def validate_project(
-    data: dict[str, Any], assets_dir: pathlib.Path
+    data: dict[str, Any],
+    assets_dir: pathlib.Path,
+    outputs_dir: pathlib.Path | None = None,
+    shot_state_map: dict[str, dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
-    """Validate script consistency, <Picture N> bindings, and local reference file existence."""
+    """Validate script consistency, <Picture N> bindings, dynamic frame refs, and reference files."""
     errors: list[str] = []
     warnings: list[str] = []
     missing_assets: list[str] = []
@@ -370,16 +715,40 @@ def validate_project(
     project_id = str(project.get("id", "")).strip() or None
     assets = data.get("assets") or {}
     shots = data.get("shots") or []
+    eff_outputs = outputs_dir if outputs_dir is not None else (assets_dir.parent / "outputs")
+    shot_ids = {str(s.get("id", "")) for s in shots if s.get("id")}
 
     asset_exists_cache: dict[str, bool] = {}
-    for ref_id, info in assets.items():
-        path = resolve_asset_path(info.get("file", ""), assets_dir, project_id)
-        exists = bool(info.get("file")) and path.is_file()
-        asset_exists_cache[ref_id] = exists
-        if not exists:
-            missing_assets.append(ref_id)
+    asset_fv_errors: dict[str, str] = {}
+    asset_fv_shot: dict[str, str | None] = {}
 
-    for shot in shots:
+    for ref_id, info in assets.items():
+        fv = info.get("from_video")
+        if isinstance(fv, dict):
+            fv_err, fv_sid = _validate_from_video_spec(
+                fv,
+                assets_dir=assets_dir,
+                outputs_dir=eff_outputs,
+                project_id=project_id,
+                shot_ids=shot_ids,
+                shot_state_map=shot_state_map,
+            )
+            asset_fv_shot[ref_id] = fv_sid
+            if fv_err:
+                asset_fv_errors[ref_id] = fv_err
+                errors.append(f"Asset {ref_id}: {fv_err}")
+                asset_exists_cache[ref_id] = False
+            else:
+                asset_exists_cache[ref_id] = True
+        else:
+            path = resolve_asset_path(info.get("file", ""), assets_dir, project_id)
+            exists = bool(info.get("file")) and path.is_file()
+            asset_exists_cache[ref_id] = exists
+            if not exists:
+                missing_assets.append(ref_id)
+
+    dep_graph: dict[str, set[str]] = {}
+    for s_idx, shot in enumerate(shots):
         sid = str(shot.get("id", "?"))
         issues: list[str] = []
 
@@ -395,9 +764,34 @@ def validate_project(
         refs = list(shot.get("refs") or [])
         for r_idx, ref_id in enumerate(refs, start=1):
             if ref_id == "@PREV_LAST_FRAME":
+                if s_idx == 0:
+                    issues.append(f"<Picture {r_idx}>: Không thể dùng @PREV_LAST_FRAME ở cảnh đầu tiên.")
                 continue
+
+            parsed_fr = parse_frame_ref(ref_id)
+            if parsed_fr is not None:
+                fr_err, fr_sid = _validate_from_video_spec(
+                    parsed_fr,
+                    assets_dir=assets_dir,
+                    outputs_dir=eff_outputs,
+                    project_id=project_id,
+                    shot_ids=shot_ids,
+                    shot_state_map=shot_state_map,
+                    explicit_shot=bool(parsed_fr.get("explicit_shot")),
+                )
+                if fr_err:
+                    issues.append(f"<Picture {r_idx}> ({ref_id}): {fr_err}")
+                elif fr_sid == sid:
+                    issues.append(f"<Picture {r_idx}> ({ref_id}): Không thể tự trích frame từ chính cảnh {sid}.")
+                continue
+
             if ref_id not in assets:
                 issues.append(f"<Picture {r_idx}> trỏ tới asset không tồn tại: '{ref_id}'.")
+            elif isinstance(assets[ref_id].get("from_video"), dict):
+                if ref_id in asset_fv_errors:
+                    issues.append(f"<Picture {r_idx}> ({ref_id}): {asset_fv_errors[ref_id]}")
+                elif asset_fv_shot.get(ref_id) == sid:
+                    issues.append(f"<Picture {r_idx}> ({ref_id}): Asset trích frame từ chính cảnh {sid}.")
             elif not asset_exists_cache.get(ref_id, False):
                 issues.append(f"<Picture {r_idx}> ({ref_id}): thiếu file '{assets[ref_id].get('file')}'.")
 
@@ -429,10 +823,40 @@ def validate_project(
                     f"{sid}: Prompt dùng <Video {v_num}> nhưng chưa gắn video mẫu thứ {v_num}."
                 )
 
+        dep_graph[sid] = get_shot_dependencies(shot, s_idx, shots, assets)
+
         if issues:
             shot_issues[sid] = issues
             for msg in issues:
                 errors.append(f"{sid}: {msg}")
+
+    # Detect dependency cycles (DFS 3-color: 0=unvisited, 1=visiting, 2=done)
+    color: dict[str, int] = {}
+    stack: list[str] = []
+    reported_cycles: set[tuple[str, ...]] = set()
+
+    def _dfs(node: str) -> None:
+        color[node] = 1
+        stack.append(node)
+        for dep in sorted(dep_graph.get(node) or ()):
+            if dep not in dep_graph:
+                continue
+            c = color.get(dep, 0)
+            if c == 1:
+                idx_start = stack.index(dep)
+                cycle = stack[idx_start:] + [dep]
+                key = tuple(sorted(set(cycle[:-1])))
+                if key not in reported_cycles:
+                    reported_cycles.add(key)
+                    errors.append(f"Phát hiện phụ thuộc vòng lặp khi trích frame: {' -> '.join(cycle)}.")
+            elif c == 0:
+                _dfs(dep)
+        stack.pop()
+        color[node] = 2
+
+    for s_node in dep_graph:
+        if color.get(s_node, 0) == 0:
+            _dfs(s_node)
 
     return {
         "ok": len(errors) == 0,

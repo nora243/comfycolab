@@ -12,6 +12,19 @@ import requests
 from .colab_manager import ColabProfileManager, ProfileRuntime
 
 
+def _is_connection_error(exc: Exception) -> bool:
+    """Return True if `exc` indicates a dropped connection or expired Colab proxy."""
+    if isinstance(
+        exc, (requests.ConnectionError, requests.Timeout, ConnectionError, TimeoutError)
+    ):
+        return True
+    if isinstance(exc, requests.HTTPError):
+        resp = exc.response
+        if resp is not None and resp.status_code in (401, 403, 404, 502, 503, 504):
+            return True
+    return False
+
+
 def gpu_priority_score(rt: ProfileRuntime) -> tuple[float, float]:
     """Score connected GPUs so faster, higher-VRAM workers are prioritized first."""
     name = (rt.gpu_name or "").upper()
@@ -27,11 +40,20 @@ def gpu_priority_score(rt: ProfileRuntime) -> tuple[float, float]:
 
 @dataclasses.dataclass
 class PoolJob:
-    """A schedulable unit of work with an optional dependency on an earlier job_id."""
+    """A schedulable unit of work with optional dependencies on earlier job_ids."""
 
     job_id: str
     payload: Any
-    depends_on: str | None = None
+    depends_on: str | set[str] | list[str] | tuple[str, ...] | None = None
+
+    def dependency_ids(self) -> set[str]:
+        """Return normalized set of dependency job IDs."""
+        if not self.depends_on:
+            return set()
+        if isinstance(self.depends_on, str):
+            val = self.depends_on.strip()
+            return {val} if val else set()
+        return {str(d).strip() for d in self.depends_on if str(d).strip()}
 
 
 class WorkerPool:
@@ -96,7 +118,24 @@ class WorkerPool:
                 running, pending = cli.get_queue_counts(timeout=2.5)
                 if running > 0 or pending > 0:
                     continue
-            except Exception:
+            except Exception as exc:
+                if (
+                    isinstance(exc, requests.HTTPError)
+                    and exc.response is not None
+                    and exc.response.status_code == 404
+                ):
+                    marked_dead = False
+                    with self._cond:
+                        if rt.status == "ready" and rt.client is cli:
+                            rt.status = "error"
+                            rt.last_error = "Phiên Colab đã ngắt hoặc hết hạn (HTTP 404)."
+                            rt.current_task = ""
+                            self._cond.notify_all()
+                            marked_dead = True
+                    if marked_dead:
+                        stop_ka = getattr(self.manager, "_stop_keepalive", None)
+                        if callable(stop_ka):
+                            stop_ka(rt)
                 # If /queue fails completely, skip this worker for this attempt
                 continue
 
@@ -158,7 +197,12 @@ class WorkerPool:
                 rt.last_error = ""
             else:
                 rt.status = "offline"
+            final_status = rt.status
             self._cond.notify_all()
+        if final_status in ("error", "offline"):
+            stop_ka = getattr(self.manager, "_stop_keepalive", None)
+            if callable(stop_ka):
+                stop_ka(rt)
 
     def run_batch_parallel(
         self,
@@ -168,6 +212,7 @@ class WorkerPool:
         on_job_start: Callable[[PoolJob, ProfileRuntime], None] | None = None,
         on_job_done: Callable[[PoolJob, ProfileRuntime, Any], None] | None = None,
         on_job_error: Callable[[PoolJob, ProfileRuntime | None, Exception], None] | None = None,
+        on_job_requeue: Callable[[PoolJob, ProfileRuntime, Exception], None] | None = None,
         on_worker_change: Callable[[], None] | None = None,
         retry_on_connection_error: bool = True,
     ) -> dict[str, Any]:
@@ -203,9 +248,7 @@ class WorkerPool:
                     if on_worker_change:
                         on_worker_change()
                 except Exception as exc:
-                    is_conn_err = isinstance(
-                        exc, (requests.ConnectionError, requests.Timeout, ConnectionError, TimeoutError)
-                    )
+                    is_conn_err = _is_connection_error(exc)
                     if is_conn_err:
                         self.release_worker(rt.profile_id, new_status="error", last_error=str(exc))
                     else:
@@ -234,6 +277,8 @@ class WorkerPool:
                             err_to_report = exc
                         self._cond.notify_all()
 
+                    if requeued and on_job_requeue:
+                        on_job_requeue(job, rt, exc)
                     if err_to_report is not None and on_job_error:
                         on_job_error(job, rt, err_to_report)
 
@@ -253,17 +298,18 @@ class WorkerPool:
             # Fail jobs whose dependency failed
             with self._cond:
                 still_pending: list[PoolJob] = []
-                dep_failed: list[PoolJob] = []
+                dep_failed: list[tuple[PoolJob, list[str]]] = []
                 for j in pending:
-                    if j.depends_on and j.depends_on in failed:
-                        dep_failed.append(j)
+                    failed_deps = sorted(d for d in j.dependency_ids() if d in failed)
+                    if failed_deps:
+                        dep_failed.append((j, failed_deps))
                     else:
                         still_pending.append(j)
                 pending = still_pending
-                for df in dep_failed:
-                    failed[df.job_id] = f"Phụ thuộc '{df.depends_on}' thất bại."
+                for df, fdeps in dep_failed:
+                    failed[df.job_id] = f"Phụ thuộc ({', '.join(fdeps)}) thất bại."
 
-            for df in dep_failed:
+            for df, _fdeps in dep_failed:
                 if on_job_error:
                     on_job_error(df, None, RuntimeError(failed[df.job_id]))
 
@@ -271,12 +317,32 @@ class WorkerPool:
                 if not pending and not in_flight_ids:
                     break
                 runnable = (
-                    [j for j in pending if not j.depends_on or j.depends_on in completed_ids]
+                    [j for j in pending if j.dependency_ids().issubset(completed_ids)]
                     if not cancel_event.is_set()
                     else []
                 )
 
+                if not in_flight_ids and pending and not runnable and not cancel_event.is_set():
+                    stuck_jobs = list(pending)
+                    pending.clear()
+                    for sj in stuck_jobs:
+                        missing_deps = sorted(sj.dependency_ids() - completed_ids)
+                        failed[sj.job_id] = (
+                            f"Phụ thuộc vòng lặp hoặc không thể thỏa mãn: {', '.join(missing_deps)}."
+                        )
+                else:
+                    stuck_jobs = []
+
+            if stuck_jobs:
+                for sj in stuck_jobs:
+                    if on_job_error:
+                        on_job_error(sj, None, RuntimeError(failed[sj.job_id]))
+                break
+
             dispatched_any = False
+            prev_error_ids = {
+                r.profile_id for r in self.manager.list_runtimes() if r.status == "error"
+            }
             for job in runnable:
                 if cancel_event.is_set():
                     break
@@ -296,6 +362,12 @@ class WorkerPool:
                 if on_worker_change:
                     on_worker_change()
                 _spawn_job(job, rt)
+
+            cur_error_ids = {
+                r.profile_id for r in self.manager.list_runtimes() if r.status == "error"
+            }
+            if cur_error_ids != prev_error_ids and on_worker_change:
+                on_worker_change()
 
             if dispatched_any:
                 continue

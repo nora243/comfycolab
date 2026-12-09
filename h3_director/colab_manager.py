@@ -90,6 +90,9 @@ class ProfileRuntime:
     usage_rate_hourly: float | None = None
     active_assignments: int | None = None
     usage_updated_at: str = ""
+    keepalive_stop: threading.Event | None = None
+    keepalive_proc: subprocess.Popen | None = None
+    keepalive_thread: threading.Thread | None = None
 
 
 def resolve_colab_exe() -> pathlib.Path | None:
@@ -664,7 +667,242 @@ class ColabProfileManager:
         t.join(timeout=2.0)
         return int(proc.returncode or 0), "\n".join(lines)
 
+    def _stop_keepalive(self, rt: ProfileRuntime) -> None:
+        ev = rt.keepalive_stop
+        proc = rt.keepalive_proc
+        th = rt.keepalive_thread
+        rt.keepalive_stop = None
+        rt.keepalive_proc = None
+        rt.keepalive_thread = None
+        if ev is not None:
+            ev.set()
+        if proc is not None:
+            try:
+                if proc.stdin is not None:
+                    proc.stdin.close()
+            except Exception:
+                pass
+            if proc.poll() is None:
+                try:
+                    proc.wait(timeout=0.5)
+                except Exception:
+                    _kill_proc_tree(proc)
+        if th is not None and th.is_alive() and th is not threading.current_thread():
+            th.join(timeout=0.3)
+
+    def _send_colab_keepalive(self, p: ConnectionProfile, env: dict[str, str]) -> dict[str, Any]:
+        """Send one Tunnel Frontend keep-alive ping for `p` via `scripts/keep_alive_colab.py`."""
+        colab_exe = resolve_colab_exe()
+        colab_py = resolve_colab_python(colab_exe)
+        if not colab_py:
+            return {
+                "ok": False,
+                "gone": False,
+                "status": 0,
+                "error": "Không tìm thấy Python của google-colab-cli để giữ phiên Colab.",
+            }
+        helper_py = self.project_root / "scripts" / "keep_alive_colab.py"
+        if not helper_py.is_file():
+            return {
+                "ok": False,
+                "gone": False,
+                "status": 0,
+                "error": f"Thiếu helper keep-alive: {helper_py}",
+            }
+
+        auth_mode = "adc" if p.kind == "colab_adc" else "oauth2"
+        sess_arg = str(p.cache_dir(self.project_root) / "sessions.json") if p.kind == "colab_adc" else ""
+        try:
+            proc = subprocess.run(
+                [str(colab_py), str(helper_py), auth_mode, sess_arg, p.session_name],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="ignore",
+                env=env,
+                timeout=25,
+                creationflags=CREATE_NO_WINDOW,
+                check=False,
+            )
+            raw_out = (proc.stdout or "").strip()
+            last_line = raw_out.splitlines()[-1] if raw_out else ""
+            payload = json.loads(last_line)
+            if isinstance(payload, dict):
+                return payload
+        except Exception as exc:
+            return {"ok": False, "gone": False, "status": 0, "error": str(exc)}
+        return {"ok": False, "gone": False, "status": 0, "error": "Phản hồi keep-alive không hợp lệ."}
+
+    def _start_keepalive(
+        self,
+        p: ConnectionProfile,
+        rt: ProfileRuntime,
+        on_log: Callable[[str], None] | None = None,
+        interval_sec: float = 180.0,
+    ) -> None:
+        """Start a persistent Jupyter Kernel WebSocket + heartbeat daemon while `rt` is connected."""
+        if p.kind == "custom_url":
+            return
+        self._stop_keepalive(rt)
+
+        colab_exe = resolve_colab_exe()
+        colab_py = resolve_colab_python(colab_exe)
+        if not colab_py:
+            if on_log:
+                on_log(
+                    f"[{p.id}] Cảnh báo Keep-Alive: không tìm thấy Python của google-colab-cli."
+                )
+            return
+        helper_py = self.project_root / "scripts" / "keep_alive_colab.py"
+        if not helper_py.is_file():
+            if on_log:
+                on_log(f"[{p.id}] Cảnh báo Keep-Alive: thiếu helper {helper_py}.")
+            return
+
+        env, _ = self._colab_env_and_args(p)
+        auth_mode = "adc" if p.kind == "colab_adc" else "oauth2"
+        sess_arg = (
+            str(p.cache_dir(self.project_root) / "sessions.json")
+            if p.kind == "colab_adc"
+            else ""
+        )
+        stop_ev = threading.Event()
+        hb_interval = max(15, int(round(float(interval_sec))))
+
+        def _runner() -> None:
+            restarts = 0
+            logged_connect = False
+            last_err_log = 0.0
+            while not stop_ev.is_set():
+                with self.lock:
+                    alive_status = rt.status in ("ready", "busy")
+                if not alive_status:
+                    break
+
+                saw_gone = False
+                proc: subprocess.Popen | None = None
+                try:
+                    proc = subprocess.Popen(
+                        [
+                            str(colab_py),
+                            "-u",
+                            str(helper_py),
+                            "--daemon",
+                            auth_mode,
+                            sess_arg,
+                            p.session_name,
+                            "--interval",
+                            str(hb_interval),
+                        ],
+                        stdin=subprocess.PIPE,
+                        stdout=subprocess.PIPE,
+                        stderr=subprocess.STDOUT,
+                        text=True,
+                        encoding="utf-8",
+                        errors="ignore",
+                        bufsize=1,
+                        env=env,
+                        creationflags=CREATE_NO_WINDOW,
+                    )
+                    with self.lock:
+                        if stop_ev.is_set():
+                            try:
+                                if proc.stdin is not None:
+                                    proc.stdin.close()
+                            except Exception:
+                                pass
+                            _kill_proc_tree(proc)
+                            break
+                        rt.keepalive_proc = proc
+
+                    assert proc.stdout is not None
+                    for raw_line in proc.stdout:
+                        if stop_ev.is_set():
+                            break
+                        line = raw_line.strip()
+                        if not line:
+                            continue
+                        try:
+                            msg = json.loads(line)
+                        except Exception:
+                            continue
+                        if not isinstance(msg, dict):
+                            continue
+
+                        ev_name = msg.get("event")
+                        if ev_name == "connected":
+                            restarts = 0
+                            if on_log and not logged_connect:
+                                logged_connect = True
+                                on_log(
+                                    f"[{p.id}] Keep-Alive Kernel đã kết nối (giữ phiên Colab liên tục, tránh tự ngắt sau 20 phút)."
+                                )
+                        elif ev_name == "reconnected":
+                            restarts = 0
+                            if on_log:
+                                on_log(
+                                    f"[{p.id}] Keep-Alive Kernel đã làm mới token & kết nối lại."
+                                )
+                        elif ev_name == "gone":
+                            saw_gone = True
+                            if on_log:
+                                on_log(
+                                    f"[{p.id}] Keep-Alive: phiên Colab đã kết thúc trên server ({msg.get('error', '')})."
+                                )
+                            with self.lock:
+                                if rt.status == "ready":
+                                    rt.status = "error"
+                                    rt.last_error = "Phiên Colab đã ngắt trên server."
+                            break
+                        elif ev_name == "error":
+                            now = time.monotonic()
+                            if on_log and (now - last_err_log) >= 60.0:
+                                last_err_log = now
+                                on_log(
+                                    f"[{p.id}] Cảnh báo Keep-Alive Kernel: {msg.get('error', '')}"
+                                )
+                except Exception as exc:
+                    now = time.monotonic()
+                    if on_log and (now - last_err_log) >= 60.0:
+                        last_err_log = now
+                        on_log(f"[{p.id}] Lỗi khởi chạy Keep-Alive Kernel: {exc}")
+                finally:
+                    if proc is not None:
+                        for stream in (proc.stdin, proc.stdout):
+                            if stream is not None:
+                                try:
+                                    stream.close()
+                                except Exception:
+                                    pass
+                        if proc.poll() is None:
+                            _kill_proc_tree(proc)
+                        with self.lock:
+                            if rt.keepalive_proc is proc:
+                                rt.keepalive_proc = None
+
+                if stop_ev.is_set() or saw_gone:
+                    break
+                with self.lock:
+                    alive_status = rt.status in ("ready", "busy")
+                if not alive_status:
+                    break
+                restarts += 1
+                if restarts > 5:
+                    if on_log:
+                        on_log(
+                            f"[{p.id}] Keep-Alive Kernel dừng sau 5 lần tự khởi động lại thất bại."
+                        )
+                    break
+                if stop_ev.wait(timeout=10.0):
+                    break
+
+        th = threading.Thread(target=_runner, daemon=True, name=f"colab-keepalive-{p.id}")
+        rt.keepalive_stop = stop_ev
+        rt.keepalive_thread = th
+        th.start()
+
     def _stop_local_tunnel(self, p: ConnectionProfile, rt: ProfileRuntime) -> None:
+        self._stop_keepalive(rt)
         if rt.proxy_server is not None:
             try:
                 rt.proxy_server.stop()
@@ -871,6 +1109,7 @@ class ColabProfileManager:
                     rt.current_task = ""
                 if on_log:
                     on_log(f"[{p.id}] Kết nối nhanh OK -> {url} ({caps.gpu_name}, {caps.vram_gb} GB)")
+                self._start_keepalive(p, rt, on_log=on_log)
                 return rt
             except Exception:
                 continue
@@ -896,6 +1135,7 @@ class ColabProfileManager:
                         on_log(
                             f"[{p.id}] Kết nối nhanh Direct Port-8188 OK -> {proxy_url} ({caps.gpu_name}, {caps.vram_gb} GB)"
                         )
+                    self._start_keepalive(p, rt, on_log=on_log)
                     return rt
             except Exception as exc:
                 detail = str(exc)
@@ -1212,6 +1452,7 @@ class ColabProfileManager:
                         raise InterruptedError("Đã hủy chờ mở GPU.")
 
             # Bootstrap ComfyUI + MiniMax H3 on Colab
+            self._stop_keepalive(rt)
             template_py = self.project_root / "colab" / "bootstrap_comfy_h3.py"
             if not template_py.is_file():
                 raise FileNotFoundError(f"Thiếu file bootstrap: {template_py}")
@@ -1327,6 +1568,7 @@ class ColabProfileManager:
                 on_log(
                     f"[{p.id}] SẴN SÀNG -> {base_url} | GPU={caps.gpu_name} ({caps.vram_gb} GB)"
                 )
+            self._start_keepalive(p, rt, on_log=on_log)
             return rt
         except InterruptedError as exc:
             with self.lock:
@@ -1359,6 +1601,7 @@ class ColabProfileManager:
         if not p:
             return
         rt = self.get_runtime(profile_id)
+        self._stop_keepalive(rt)
         with self.lock:
             rt.status = "stopping"
             rt.current_task = "Đang ngắt kết nối..."
@@ -1401,5 +1644,10 @@ class ColabProfileManager:
         self.cancel_all_connects()
         for p in self.list_profiles():
             rt = self.get_runtime(p.id)
-            if rt.ssh_proc is not None or rt.proxy_server is not None:
+            if (
+                rt.ssh_proc is not None
+                or rt.proxy_server is not None
+                or rt.keepalive_proc is not None
+                or rt.keepalive_thread is not None
+            ):
                 self._stop_local_tunnel(p, rt)

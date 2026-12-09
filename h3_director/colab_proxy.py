@@ -175,7 +175,12 @@ class LocalColabProxy:
 
     async def _handle_ws(self, request: web.Request) -> web.StreamResponse:
         assert self._client_session is not None
-        upstream_url, token = await self._ensure_fresh_token(force=False)
+        try:
+            upstream_url, token = await self._ensure_fresh_token(force=False)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            return web.Response(status=502, text=f"Colab Proxy token error: {exc}")
         ws_base = (
             upstream_url.replace("https://", "wss://", 1)
             if upstream_url.startswith("https://")
@@ -196,7 +201,12 @@ class LocalColabProxy:
             )
         except aiohttp.WSServerHandshakeError as exc:
             if exc.status in (401, 403) and self._token_refresher is not None:
-                upstream_url, token = await self._ensure_fresh_token(force=True)
+                try:
+                    upstream_url, token = await self._ensure_fresh_token(force=True)
+                except asyncio.CancelledError:
+                    raise
+                except Exception as ref_exc:
+                    return web.Response(status=502, text=f"Colab Proxy token error: {ref_exc}")
                 ws_base = (
                     upstream_url.replace("https://", "wss://", 1)
                     if upstream_url.startswith("https://")
@@ -204,12 +214,15 @@ class LocalColabProxy:
                 )
                 target_ws = f"{ws_base}{request.rel_url.path_qs}"
                 headers["X-Colab-Runtime-Proxy-Token"] = token
-                up_ws = await self._client_session.ws_connect(
-                    target_ws,
-                    headers=headers,
-                    max_msg_size=0,
-                    heartbeat=25.0,
-                )
+                try:
+                    up_ws = await self._client_session.ws_connect(
+                        target_ws,
+                        headers=headers,
+                        max_msg_size=0,
+                        heartbeat=25.0,
+                    )
+                except Exception as retry_exc:
+                    return web.Response(status=502, text=f"Colab WebSocket upstream error: {retry_exc}")
             else:
                 return web.Response(status=exc.status or 502, text=str(exc))
         except Exception as exc:
@@ -261,7 +274,15 @@ class LocalColabProxy:
         for attempt in range(2):
             if self._stopped:
                 return web.Response(status=503, text="LocalColabProxy stopped.")
-            upstream_url, token = await self._ensure_fresh_token(force=force_refresh)
+            try:
+                upstream_url, token = await self._ensure_fresh_token(force=force_refresh)
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                if attempt == 0 and not self._stopped:
+                    force_refresh = False
+                    continue
+                return web.Response(status=502, text=f"Colab Proxy token error: {exc}")
             force_refresh = False
             req_headers = dict(fwd_headers)
             req_headers["X-Colab-Runtime-Proxy-Token"] = token

@@ -15,7 +15,7 @@ assets/*.mov
 assets/*.mkv
 assets/*.webm
 
-kich_ban/*.json
+kich-ban/
 
 # Python & IDE
 __pycache__/

@@ -121,6 +121,18 @@ class ComfyClient:
         pending = data.get("queue_pending") or []
         return len(running), len(pending)
 
+    def is_prompt_in_queue(self, prompt_id: str, timeout: float = 10.0) -> bool:
+        """Return True if `prompt_id` is currently running or pending in ComfyUI /queue."""
+        resp = self._session.get(self._url("/queue"), timeout=timeout)
+        resp.raise_for_status()
+        data = resp.json()
+        target = str(prompt_id)
+        for key in ("queue_running", "queue_pending"):
+            for item in data.get(key) or []:
+                if isinstance(item, (list, tuple)) and len(item) >= 2 and str(item[1]) == target:
+                    return True
+        return False
+
     def _get_node_info(self, node_type: str, timeout: float = 8.0) -> dict[str, Any] | None:
         for attempt in range(2):
             try:
@@ -340,6 +352,10 @@ class ComfyClient:
             timeout=60,
         )
         if resp.status_code != 200:
+            if resp.status_code in (401, 403, 404, 502, 503, 504):
+                raise ComfyConnectionLostError(
+                    f"Mất kết nối tới ComfyUI/Colab khi gửi prompt (HTTP {resp.status_code}): {resp.text[:200]}"
+                )
             raise RuntimeError(f"ComfyUI từ chối prompt ({resp.status_code}): {resp.text}")
         data = resp.json()
         if data.get("error") or data.get("node_errors"):
@@ -360,8 +376,7 @@ class ComfyClient:
         self, prompt_id: str, timeout: float = 30.0
     ) -> list[dict[str, Any]] | None:
         resp = self._session.get(self._url(f"/history/{prompt_id}"), timeout=timeout)
-        if resp.status_code != 200:
-            return None
+        resp.raise_for_status()
         hist = resp.json()
         entry = hist.get(prompt_id)
         if not entry:
@@ -394,13 +409,19 @@ class ComfyClient:
         on_progress: Callable[[int, int, str], None] | None = None,
         cancel_event: threading.Event | None = None,
         timeout_sec: float = 3600.0,
+        max_poll_errors: int = 6,
+        max_404_errors: int = 3,
+        poll_interval_sec: float = 3.0,
+        queue_check_interval_sec: float = 15.0,
+        queue_missing_limit: int = 3,
     ) -> list[dict[str, Any]]:
         """Wait for prompt completion over WebSocket, falling back to HTTP history polling."""
         parsed = urllib.parse.urlparse(self.base_url)
         ws_scheme = "wss" if parsed.scheme == "https" else "ws"
         ws_url = f"{ws_scheme}://{parsed.netloc}/ws?clientId={urllib.parse.quote(client_id)}"
 
-        deadline = time.monotonic() + timeout_sec
+        started_at = time.monotonic()
+        deadline = started_at + timeout_sec
         ws = None
         next_ws_retry = 0.0
         try:
@@ -410,26 +431,89 @@ class ComfyClient:
             ws = None
             next_ws_retry = time.monotonic() + 15.0
 
-        last_history_poll = time.monotonic()
+        last_history_poll = started_at
+        last_queue_check = started_at
         consecutive_poll_errors = 0
-        max_poll_errors = 10
+        consecutive_404_errors = 0
+        consecutive_queue_missing = 0
+
+        def _drop_ws() -> None:
+            nonlocal ws, next_ws_retry
+            if ws is not None:
+                try:
+                    ws.close()
+                except Exception:
+                    pass
+                ws = None
+            next_ws_retry = time.monotonic() + 10.0
 
         def _poll_history_safe() -> list[dict[str, Any]] | None:
-            nonlocal consecutive_poll_errors, last_history_poll
+            nonlocal consecutive_poll_errors, consecutive_404_errors, last_history_poll
             last_history_poll = time.monotonic()
             try:
                 res = self._collect_outputs_from_history(prompt_id, timeout=30.0)
                 consecutive_poll_errors = 0
+                consecutive_404_errors = 0
                 return res
             except (InterruptedError, RuntimeError):
                 raise
+            except requests.HTTPError as exc:
+                status_code = exc.response.status_code if exc.response is not None else None
+                consecutive_poll_errors += 1
+                if status_code == 404:
+                    consecutive_404_errors += 1
+                    if consecutive_404_errors >= max_404_errors:
+                        raise ComfyConnectionLostError(
+                            f"Phiên Colab/ComfyUI đã ngắt hoặc hết hạn (HTTP 404 liên tiếp {consecutive_404_errors} lần)."
+                        ) from exc
+                else:
+                    consecutive_404_errors = 0
+                if consecutive_poll_errors >= max_poll_errors:
+                    raise ComfyConnectionLostError(
+                        f"Mất kết nối tới ComfyUI ({consecutive_poll_errors} lần liên tiếp, HTTP {status_code}): {exc}"
+                    ) from exc
+                if ws is not None:
+                    _drop_ws()
+                return None
             except requests.RequestException as exc:
+                consecutive_404_errors = 0
                 consecutive_poll_errors += 1
                 if consecutive_poll_errors >= max_poll_errors:
                     raise ComfyConnectionLostError(
                         f"Mất kết nối tới ComfyUI ({consecutive_poll_errors} lần liên tiếp): {exc}"
                     ) from exc
+                if ws is not None:
+                    _drop_ws()
                 return None
+
+        def _check_prompt_alive_in_queue() -> list[dict[str, Any]] | None:
+            nonlocal consecutive_queue_missing, last_queue_check
+            now = time.monotonic()
+            if (
+                consecutive_poll_errors != 0
+                or (now - started_at) < min(10.0, queue_check_interval_sec)
+                or (now - last_queue_check) < queue_check_interval_sec
+            ):
+                return None
+            last_queue_check = now
+            try:
+                in_queue = self.is_prompt_in_queue(prompt_id, timeout=10.0)
+            except requests.RequestException:
+                return None
+            if in_queue:
+                consecutive_queue_missing = 0
+                return None
+            # Handle race where prompt finished between /history and /queue
+            res = _poll_history_safe()
+            if res is not None:
+                return res
+            if consecutive_poll_errors == 0:
+                consecutive_queue_missing += 1
+                if consecutive_queue_missing >= queue_missing_limit:
+                    raise ComfyConnectionLostError(
+                        f"Prompt {prompt_id} biến mất khỏi cả /queue và /history sau {consecutive_queue_missing} lần kiểm tra (ComfyUI có thể đã restart hoặc OOM)."
+                    )
+            return None
 
         try:
             while time.monotonic() < deadline:
@@ -441,11 +525,15 @@ class ComfyClient:
                     try:
                         raw_msg = ws.recv()
                         consecutive_poll_errors = 0
+                        consecutive_404_errors = 0
                         if isinstance(raw_msg, str):
                             msg = json.loads(raw_msg)
                             mtype = msg.get("type")
                             mdata = msg.get("data") or {}
                             if mtype == "progress" and mdata.get("prompt_id") in (None, prompt_id):
+                                if mdata.get("prompt_id") == prompt_id:
+                                    consecutive_queue_missing = 0
+                                    last_queue_check = time.monotonic()
                                 if on_progress:
                                     on_progress(
                                         int(mdata.get("value", 0)),
@@ -453,6 +541,8 @@ class ComfyClient:
                                         str(mdata.get("node", "")),
                                     )
                             elif mtype == "executing" and mdata.get("prompt_id") == prompt_id:
+                                consecutive_queue_missing = 0
+                                last_queue_check = time.monotonic()
                                 node_id = mdata.get("node")
                                 if node_id is None:
                                     res = _poll_history_safe()
@@ -473,19 +563,20 @@ class ComfyClient:
                             res = _poll_history_safe()
                             if res is not None:
                                 return res
+                            res = _check_prompt_alive_in_queue()
+                            if res is not None:
+                                return res
                     except (InterruptedError, RuntimeError, ComfyConnectionLostError):
                         raise
                     except Exception:
                         # Progress WebSocket dropped (e.g. WinError 10053 via local proxy):
                         # never fail the shot; fall back to HTTP polling and reconnect later.
-                        try:
-                            ws.close()
-                        except Exception:
-                            pass
-                        ws = None
-                        next_ws_retry = time.monotonic() + 5.0
+                        _drop_ws()
                 else:
                     res = _poll_history_safe()
+                    if res is not None:
+                        return res
+                    res = _check_prompt_alive_in_queue()
                     if res is not None:
                         return res
                     if time.monotonic() >= next_ws_retry:
@@ -497,9 +588,9 @@ class ComfyClient:
                             next_ws_retry = time.monotonic() + 15.0
                     if ws is None:
                         if cancel_event:
-                            cancel_event.wait(3.0)
+                            cancel_event.wait(poll_interval_sec)
                         else:
-                            time.sleep(3.0)
+                            time.sleep(poll_interval_sec)
 
             raise TimeoutError(f"Quá thời gian chờ ({timeout_sec}s) cho prompt {prompt_id}.")
         finally:

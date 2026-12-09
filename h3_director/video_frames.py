@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import dataclasses
 import pathlib
+from typing import Any
 
 import cv2
 from PIL import Image
@@ -109,3 +110,99 @@ class VideoFrameReader:
 
     def __exit__(self, *_args) -> None:
         self.close()
+
+
+def _clamp_frame(idx: int, max_idx: int) -> int:
+    return max(0, min(int(idx), max_idx))
+
+
+def resolve_frame_index(info: VideoInfo, spec: str | int | float | dict[str, Any]) -> int:
+    """Resolve a frame number, timestamp, percentage, keyword, or dict spec into a 0-based frame index."""
+    max_idx = max(0, info.frame_count - 1)
+    fps = info.fps if info.fps > 0 else 24.0
+
+    if isinstance(spec, dict):
+        if spec.get("frame") is not None:
+            raw_val: Any = spec["frame"]
+        elif spec.get("time_sec") is not None:
+            raw_val = spec["time_sec"]
+            if not isinstance(raw_val, str):
+                raw_val = float(raw_val)
+        elif spec.get("time") is not None:
+            raw_val = spec["time"]
+            if not isinstance(raw_val, str):
+                raw_val = float(raw_val)
+        elif spec.get("position") is not None:
+            raw_val = spec["position"]
+        elif spec.get("at") is not None:
+            raw_val = spec["at"]
+        else:
+            raw_val = "last"
+        return resolve_frame_index(info, raw_val)
+
+    if isinstance(spec, bool):
+        raise ValueError(f"Mốc frame không hợp lệ: '{spec}'")
+
+    if isinstance(spec, int):
+        idx = info.frame_count + spec if spec < 0 else spec
+        return _clamp_frame(idx, max_idx)
+
+    if isinstance(spec, float):
+        sec = info.duration_sec + spec if spec < 0 else spec
+        return _clamp_frame(round(sec * fps), max_idx)
+
+    if isinstance(spec, str):
+        text = spec.strip().lower()
+        if not text:
+            raise ValueError("Mốc frame không được để trống.")
+        if text in ("first", "start"):
+            return 0
+        if text in ("middle", "mid"):
+            return max_idx // 2
+        if text in ("last", "end"):
+            return max_idx
+        if text.endswith("%"):
+            num_str = text[:-1].strip()
+            try:
+                pct = float(num_str)
+            except ValueError as exc:
+                raise ValueError(f"Mốc frame không hợp lệ: '{spec}'") from exc
+            pct = max(0.0, min(100.0, pct))
+            return _clamp_frame(round((pct / 100.0) * max_idx), max_idx)
+        if text.endswith("s"):
+            num_str = text[:-1].strip()
+            try:
+                sec = float(num_str)
+            except ValueError as exc:
+                raise ValueError(f"Mốc frame không hợp lệ: '{spec}'") from exc
+            eff_sec = info.duration_sec + sec if sec < 0 else sec
+            return _clamp_frame(round(eff_sec * fps), max_idx)
+        if text.endswith("f"):
+            num_str = text[:-1].strip()
+            try:
+                f_idx = int(num_str)
+            except ValueError as exc:
+                raise ValueError(f"Mốc frame không hợp lệ: '{spec}'") from exc
+            resolved = info.frame_count + f_idx if f_idx < 0 else f_idx
+            return _clamp_frame(resolved, max_idx)
+        try:
+            f_idx = int(text)
+        except ValueError as exc:
+            raise ValueError(f"Mốc frame không hợp lệ: '{spec}'") from exc
+        resolved = info.frame_count + f_idx if f_idx < 0 else f_idx
+        return _clamp_frame(resolved, max_idx)
+
+    raise ValueError(f"Mốc frame không hợp lệ: '{spec}'")
+
+
+def extract_frame_by_spec(
+    video_path: pathlib.Path | str,
+    spec: str | int | float | dict[str, Any],
+    dest_png: pathlib.Path,
+) -> tuple[pathlib.Path, int, VideoInfo]:
+    """Extract a frame matching `spec` from `video_path`, save as PNG, and return (dest, idx, info)."""
+    with VideoFrameReader(video_path) as reader:
+        info = reader.get_info()
+        idx = resolve_frame_index(info, spec)
+        saved = reader.save_frame_png(idx, pathlib.Path(dest_png))
+        return saved, idx, info

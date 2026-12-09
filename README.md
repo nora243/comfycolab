@@ -136,6 +136,57 @@ Tham khảo file mẫu: `kich-ban\gate_keeper_tap_3_canh_1-5_standard.json`
 
 > **Lưu ý về thứ tự `<Picture N>`**: Phần mềm ánh xạ chính xác phần tử thứ `N` trong mảng `refs` thành `<Picture N>` trong ComfyUI (`refs[0]` → `<Picture 1>`, `refs[1]` → `<Picture 2>`, ...).
 
+### Tự động trích xuất frame từ video làm ảnh tham chiếu (đồng bộ bối cảnh giữa các phân cảnh)
+
+Khi AI viết kịch bản, có thể khai báo lấy một khung hình (frame) bất kỳ từ video của các phân cảnh trước (cùng kịch bản) hoặc từ file video đã render sẵn để làm ảnh tham chiếu cho các cảnh sau theo **2 cách**:
+
+#### Cách 1: Khai báo `from_video` trong `assets` (khuyên dùng khi nhiều cảnh dùng chung 1 bối cảnh)
+```json
+"assets": {
+  "ENV_CHAMBER_AFTER_TRAP": {
+    "type": "environment",
+    "remove_bg": false,
+    "from_video": {
+      "source": "shot:SHOT_08",
+      "frame": 168
+    }
+  },
+  "ENV_PREV_EPISODE_HALL": {
+    "type": "start_frame",
+    "remove_bg": false,
+    "from_video": {
+      "source": "gatekeeper_ep03_act1/EP3_SHOT_05.mp4",
+      "time_sec": 4.5
+    }
+  }
+}
+```
+Sau đó các cảnh sau chỉ cần đưa `"ENV_CHAMBER_AFTER_TRAP"` hoặc `"ENV_PREV_EPISODE_HALL"` vào mảng `"refs"`. Không cần chuẩn bị trước file PNG (có thể bỏ qua trường `"file"`, hoặc điền tên file nếu muốn tool xuất PNG cố định ra thư mục `assets\`).
+
+#### Cách 2: Cú pháp ngắn `@FRAME:<nguồn>:<mốc>` trực tiếp trong `shots[].refs` (dùng nhanh 1 lần)
+```json
+"refs": [
+  "@FRAME:SHOT_06:120",
+  "@FRAME:SHOT_06:3.5s",
+  "@FRAME:SHOT_06:last",
+  "@FRAME:gatekeeper_ep03_act1/EP3_SHOT_05.mp4:50%",
+  "CHAR_LEO"
+]
+```
+*(Thẻ `@FRAME:...` mặc định có `type = "start_frame"` và `remove_bg = false`. Vẫn hỗ trợ `@PREV_LAST_FRAME` để lấy frame cuối của cảnh liền trước.)*
+
+#### Quy tắc khai báo `<nguồn>` và `<mốc>` chọn frame
+| Thành phần | Giá trị hỗ trợ | Ví dụ / Ý nghĩa |
+| :--- | :--- | :--- |
+| **`source` / `<nguồn>`** | `shot:<SHOT_ID>` hoặc `<SHOT_ID>` | Lấy từ video đầu ra của cảnh `<SHOT_ID>` trong cùng kịch bản. |
+| | `<tên_file.mp4>` hoặc đường dẫn tương đối/tuyệt đối | Tự dò trong `outputs\<project_id>\`, `outputs\`, gốc dự án, `assets\`, hoặc đường dẫn tuyệt đối. |
+| **Mốc frame (`frame` / `time_sec` / `position`)** | Số nguyên (`0`, `120`, `-1`, `-12`) | Index frame tính từ `0`; số âm tính ngược từ cuối (`-1` = frame cuối). Trong `@FRAME:` có thể viết `120` hoặc `120f`. |
+| | Số giây (`3.5` hoặc `"3.5s"`, `"-1.0s"`) | Quy đổi tự động theo FPS thực của video (`round(giây * fps)`). |
+| | Từ khóa / phần trăm | `"first"` (`"start"`), `"middle"` (`"mid"`), `"last"` (`"end"`), hoặc `"75%"`. Nếu bỏ trống mốc trong `@FRAME:` mặc định là `"last"`. |
+
+- **Tự động xếp lịch Đa GPU**: Khi bấm **▶ Chạy tất cả (Đa GPU)**, phần mềm tự phân tích các phụ thuộc (`@PREV_LAST_FRAME`, `@FRAME:...`, `from_video`) — các cảnh phụ thuộc sẽ tự động chờ toàn bộ cảnh nguồn render xong mới bắt đầu trích frame và chạy.
+- **Lưu ý cho AI khi tạo kịch bản**: Với video **đã có sẵn**, có thể chỉ định chính xác số `frame`. Với các cảnh **chưa render** trong cùng batch, nên ưu tiên dùng `time_sec` (hoặc `"3.5s"`, `"last"`, `"75%"`) khớp với mốc thời gian mô tả trong `prompt.detail`. Tránh tự tham chiếu chính mình hoặc tạo phụ thuộc vòng lặp giữa các cảnh.
+
 ---
 
 ## 5. Khởi chạy ComfyUI thủ công (CLI Scripts)
