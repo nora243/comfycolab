@@ -44,7 +44,65 @@ SUBTITLE_POSITION_PRESETS: dict[str, str] = {
 _SRT_TIME_RE = re.compile(
     r"^\s*(\d{1,3}):(\d{2}):(\d{2})[,.](\d{1,3})\s*-->\s*(\d{1,3}):(\d{2}):(\d{2})[,.](\d{1,3})"
 )
+_ITEM_TITLE_PREFIX_RE = re.compile(
+    r"^(?:asmr\s+)?(?:cắt\s+đôi|bổ\s+đôi|xẻ\s+đôi|cut\s+in\s+half|"
+    r"(?:bắn\s+)?laser\s+(?:tẩy\s+rỉ\s+sét|tẩy\s+rỉ|làm\s+sạch|phục\s+chế)|"
+    r"tẩy\s+rỉ\s+sét|tẩy\s+rỉ|phục\s+chế\s+laser|làm\s+sạch\s+laser|laser\s+cleaning)"
+    r"\s*[:\-–—]?\s*",
+    flags=re.IGNORECASE,
+)
+_ITEM_TITLE_TAG_RE = re.compile(
+    r"\s*\((?:ảnh\s+thật|ai\s+tự\s+tạo|local|auto)\)\s*$",
+    flags=re.IGNORECASE,
+)
 _WINDOWS_FONTS_DIR = pathlib.Path(r"C:\Windows\Fonts")
+
+
+def extract_item_display_name(title: str) -> str:
+    """Clean a shot title into a concise item name for top-of-video display."""
+    raw = str(title or "").strip()
+    if not raw:
+        return ""
+    cleaned = _ITEM_TITLE_PREFIX_RE.sub("", raw).strip()
+    cleaned = _ITEM_TITLE_TAG_RE.sub("", cleaned).strip()
+    if not cleaned:
+        cleaned = raw
+    return cleaned[0].upper() + cleaned[1:] if len(cleaned) > 1 else cleaned.upper()
+
+
+def format_item_title_for_display(title: str, header_text: str = "") -> str:
+    """Format top-of-video overlay text, optionally prepending a 1-line choice hook question."""
+    display = extract_item_display_name(title)
+    hook = str(header_text or "").strip()
+    if hook and display:
+        if hook.lower() in display.lower():
+            return display
+        return f"{hook}\n{display}"
+    return display or hook
+
+
+def build_item_title_style(base_style: SubtitleStyle | None = None) -> SubtitleStyle:
+    """Build a top-of-video SubtitleStyle for displaying the currently cut item's name."""
+    if base_style is None:
+        return SubtitleStyle(
+            font_name="Segoe UI Bold",
+            font_size=34,
+            text_color="#FFFFFF",
+            outline_color="#000000",
+            outline_width=3,
+            bg_box=True,
+            bg_opacity=0.60,
+            position="top",
+            margin_v=80,
+            max_width_ratio=0.90,
+        )
+    top_margin = max(40, min(180, int(base_style.margin_v)))
+    return dataclasses.replace(
+        base_style,
+        position="top",
+        margin_v=top_margin,
+        max_width_ratio=max(0.88, float(base_style.max_width_ratio)),
+    )
 
 
 @dataclasses.dataclass
@@ -83,6 +141,7 @@ class ClipSpec:
     subs: list[dict[str, Any]] = dataclasses.field(default_factory=list)
     nominal_duration: float = 0.0
     include: bool = True
+    header_text: str = ""
 
 
 def _format_srt_time(seconds: float) -> str:
@@ -241,6 +300,37 @@ def build_timeline_subtitles(
         offset += dur
 
     return entries, durations
+
+
+def build_item_title_entries(
+    clips: list[ClipSpec], use_actual_duration: bool = True
+) -> list[SubtitleEntry]:
+    """Build timeline subtitle entries showing each included clip's item name."""
+    entries: list[SubtitleEntry] = []
+    offset = 0.0
+    for clip in clips:
+        if not clip.include:
+            continue
+        dur = float(clip.nominal_duration or 0.0)
+        if use_actual_duration and clip.video_path.is_file():
+            try:
+                probed = float(probe_video_info(clip.video_path)["duration"])
+                if probed > 0.0:
+                    dur = probed
+            except Exception:
+                pass
+        label = format_item_title_for_display(clip.title, clip.header_text)
+        if label and dur > 0.0:
+            entries.append(
+                SubtitleEntry(
+                    start_sec=round(offset, 3),
+                    end_sec=round(offset + dur, 3),
+                    text=label,
+                    shot_id=clip.clip_id,
+                )
+            )
+        offset += dur
+    return entries
 
 
 def export_srt(
@@ -446,6 +536,57 @@ def render_subtitle_on_image(
     return Image.alpha_composite(base.convert("RGBA"), overlay).convert("RGB")
 
 
+def render_item_title_on_image(
+    img: Image.Image,
+    title: str,
+    base_style: SubtitleStyle | None = None,
+    header_text: str = "",
+) -> Image.Image:
+    """Composite a top-of-video item name (and optional choice hook) onto an RGB PIL Image."""
+    display = format_item_title_for_display(title, header_text)
+    if not display:
+        return img.convert("RGB")
+    return render_subtitle_on_image(img, display, build_item_title_style(base_style))
+
+
+def apply_audio_fade_envelope(
+    audio_buf: np.ndarray,
+    sample_rate: int,
+    fade_in_sec: float = 0.0,
+    fade_out_sec: float = 0.0,
+) -> np.ndarray:
+    """Apply smooth raised-cosine fade-in and fade-out ramps to a (channels, samples) float32 buffer."""
+    total_samples = int(audio_buf.shape[1]) if getattr(audio_buf, "ndim", 0) == 2 else 0
+    if total_samples <= 0 or sample_rate <= 0:
+        return audio_buf
+    fi = max(0.0, float(fade_in_sec or 0.0))
+    fo = max(0.0, float(fade_out_sec or 0.0))
+    if fi <= 0.0 and fo <= 0.0:
+        return audio_buf
+
+    out = audio_buf.astype(np.float32, copy=True)
+    fi_n = min(total_samples, int(round(fi * sample_rate)))
+    fo_n = min(total_samples, int(round(fo * sample_rate)))
+    if fi_n + fo_n > total_samples and (fi_n + fo_n) > 0:
+        scale = total_samples / float(fi_n + fo_n)
+        fi_n = int(round(fi_n * scale))
+        fo_n = max(0, total_samples - fi_n)
+
+    if fi_n > 1:
+        t_in = np.linspace(0.0, np.pi, fi_n, dtype=np.float32)
+        out[:, :fi_n] *= 0.5 * (1.0 - np.cos(t_in))
+    elif fi_n == 1:
+        out[:, 0] = 0.0
+
+    if fo_n > 1:
+        t_out = np.linspace(0.0, np.pi, fo_n, dtype=np.float32)
+        out[:, total_samples - fo_n :] *= 0.5 * (1.0 + np.cos(t_out))
+    elif fo_n == 1:
+        out[:, -1] = 0.0
+
+    return out
+
+
 def assemble_video_with_subtitles(
     clips: list[ClipSpec],
     output_mp4: pathlib.Path,
@@ -453,13 +594,17 @@ def assemble_video_with_subtitles(
     burn_subtitles: bool = True,
     subtitle_entries: list[SubtitleEntry] | None = None,
     subtitle_style: SubtitleStyle | None = None,
+    show_item_title: bool = False,
+    item_title_style: SubtitleStyle | None = None,
     export_srt_path: pathlib.Path | None = None,
+    clip_audio_fade_out_sec: float = 0.0,
+    clip_audio_fade_in_sec: float = 0.0,
     target_fps: int = 24,
     crf: int = 18,
     on_progress: Callable[[float, str], None] | None = None,
     cancel_event: threading.Event | None = None,
 ) -> tuple[bool, str]:
-    """Concatenate clips into a single H.264/AAC MP4 with optional burned-in VietSub."""
+    """Concatenate clips into a single H.264/AAC MP4 with optional burned-in VietSub & top item title."""
     if av is None:
         return False, "Thiếu thư viện PyAV (`av`) để ghép video và chèn VietSub."
 
@@ -487,23 +632,38 @@ def assemble_video_with_subtitles(
         entries, _ = build_timeline_subtitles(active_clips, use_actual_duration=True)
 
     if export_srt_path is not None:
-        write_srt(entries, pathlib.Path(export_srt_path))
+        srt_entries = entries
+        if not srt_entries and show_item_title:
+            srt_entries = build_item_title_entries(active_clips, use_actual_duration=True)
+        write_srt(srt_entries, pathlib.Path(export_srt_path))
 
     style = subtitle_style or SubtitleStyle()
+    title_style = item_title_style or build_item_title_style(style)
     overlay_cache: dict[str, tuple[np.ndarray, np.ndarray, int, int]] = {}
+    title_overlay_cache: dict[str, tuple[np.ndarray, np.ndarray, int, int]] = {}
 
-    def _blend_subtitle(rgb_arr: np.ndarray, sub_text: str) -> np.ndarray:
-        cached = overlay_cache.get(sub_text)
+    def _blend_overlay(
+        rgb_arr: np.ndarray,
+        text: str,
+        st: SubtitleStyle,
+        cache: dict[str, tuple[np.ndarray, np.ndarray, int, int]],
+    ) -> np.ndarray:
+        cached = cache.get(text)
         if cached is None:
-            ov_img, y0, y1 = create_subtitle_overlay(out_w, out_h, sub_text, style)
+            ov_img, y0, y1 = create_subtitle_overlay(out_w, out_h, text, st)
             if y1 <= y0:
-                cached = (np.empty((0, out_w, 3), dtype=np.float32), np.empty((0, out_w, 1), dtype=np.float32), 0, 0)
+                cached = (
+                    np.empty((0, out_w, 3), dtype=np.float32),
+                    np.empty((0, out_w, 1), dtype=np.float32),
+                    0,
+                    0,
+                )
             else:
                 ov_np = np.asarray(ov_img)[y0:y1]
                 alpha = (ov_np[:, :, 3:4].astype(np.float32)) / 255.0
                 ov_rgb = ov_np[:, :, :3].astype(np.float32) * alpha
                 cached = (ov_rgb, 1.0 - alpha, y0, y1)
-            overlay_cache[sub_text] = cached
+            cache[text] = cached
 
         ov_rgb, inv_alpha, y0, y1 = cached
         if y1 <= y0:
@@ -547,6 +707,9 @@ def assemble_video_with_subtitles(
                 )
 
             clip_frames = 0
+            clip_title_text = (
+                format_item_title_for_display(clip.title, clip.header_text) if show_item_title else ""
+            )
             src_fps = max(1.0, float(info.get("fps") or 24.0))
             with av.open(str(clip.video_path)) as ic:
                 if not ic.streams.video:
@@ -564,7 +727,7 @@ def assemble_video_with_subtitles(
                         if matched:
                             active_text = "\n".join(matched)
 
-                    if not active_text and frame.width == out_w and frame.height == out_h:
+                    if not active_text and not clip_title_text and frame.width == out_w and frame.height == out_h:
                         out_vf = frame.reformat(width=out_w, height=out_h, format="yuv420p")
                     else:
                         if frame.width != out_w or frame.height != out_h:
@@ -578,8 +741,12 @@ def assemble_video_with_subtitles(
                         else:
                             rgb_arr = frame.to_ndarray(format="rgb24").copy()
 
+                        if clip_title_text:
+                            rgb_arr = _blend_overlay(
+                                rgb_arr, clip_title_text, title_style, title_overlay_cache
+                            )
                         if active_text:
-                            rgb_arr = _blend_subtitle(rgb_arr, active_text)
+                            rgb_arr = _blend_overlay(rgb_arr, active_text, style, overlay_cache)
                         out_vf = av.VideoFrame.from_ndarray(rgb_arr, format="rgb24").reformat(
                             format="yuv420p"
                         )
@@ -633,6 +800,19 @@ def assemble_video_with_subtitles(
                     pad = np.zeros((2, clip_target_samples - got_samples), dtype=np.float32)
                     audio_buf = np.concatenate([audio_buf, pad], axis=1)
 
+                if clip_audio_fade_out_sec > 0.0 or clip_audio_fade_in_sec > 0.0:
+                    eff_fade_in = (
+                        float(clip_audio_fade_in_sec)
+                        if clip_audio_fade_in_sec > 0.0
+                        else (0.35 if clip_audio_fade_out_sec > 0.0 else 0.0)
+                    )
+                    audio_buf = apply_audio_fade_envelope(
+                        audio_buf,
+                        target_audio_rate,
+                        fade_in_sec=eff_fade_in,
+                        fade_out_sec=float(clip_audio_fade_out_sec),
+                    )
+
                 for pos in range(0, clip_target_samples, 1024):
                     piece = np.ascontiguousarray(audio_buf[:, pos : pos + 1024])
                     if piece.shape[1] == 0:
@@ -657,9 +837,14 @@ def assemble_video_with_subtitles(
         oc = None
         temp_mp4.replace(output_mp4)
         total_sec = global_frame_idx / float(fps)
-        sub_note = (
-            f"kèm {len(entries)} dòng VietSub" if (burn_subtitles and entries) else "không gắn sub"
-        )
+        note_parts: list[str] = []
+        if burn_subtitles and entries:
+            note_parts.append(f"{len(entries)} dòng VietSub")
+        if show_item_title:
+            note_parts.append("tên vật phẩm phía trên")
+        if clip_audio_fade_out_sec > 0.0:
+            note_parts.append(f"fade-out nhạc {float(clip_audio_fade_out_sec):g}s cuối mỗi cảnh")
+        sub_note = f"kèm {' + '.join(note_parts)}" if note_parts else "không gắn sub"
         if on_progress:
             on_progress(100.0, "Hoàn tất ghép video!")
         return (

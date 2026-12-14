@@ -215,11 +215,13 @@ class WorkerPool:
         on_job_requeue: Callable[[PoolJob, ProfileRuntime, Exception], None] | None = None,
         on_worker_change: Callable[[], None] | None = None,
         retry_on_connection_error: bool = True,
+        stop_on_error: bool = False,
     ) -> dict[str, Any]:
         """Dispatch `jobs` concurrently across all idle GPU profiles with work-stealing."""
         pending: list[PoolJob] = list(jobs)
         completed_ids: set[str] = set()
         failed: dict[str, str] = {}
+        skipped: list[str] = []
         in_flight_ids: set[str] = set()
         retried_ids: set[str] = set()
         active_threads: list[threading.Thread] = []
@@ -295,19 +297,30 @@ class WorkerPool:
                         pending.clear()
                         break
 
-            # Fail jobs whose dependency failed
+            if stop_on_error:
+                with self._cond:
+                    if failed and not in_flight_ids:
+                        skipped.extend(j.job_id for j in pending)
+                        pending.clear()
+                        break
+
+            # Fail jobs whose dependency failed (unless stop_on_error already halted new dispatches)
             with self._cond:
-                still_pending: list[PoolJob] = []
-                dep_failed: list[tuple[PoolJob, list[str]]] = []
-                for j in pending:
-                    failed_deps = sorted(d for d in j.dependency_ids() if d in failed)
-                    if failed_deps:
-                        dep_failed.append((j, failed_deps))
-                    else:
-                        still_pending.append(j)
-                pending = still_pending
-                for df, fdeps in dep_failed:
-                    failed[df.job_id] = f"Phụ thuộc ({', '.join(fdeps)}) thất bại."
+                stop_due_to_error = bool(stop_on_error and failed)
+                if not stop_due_to_error:
+                    still_pending: list[PoolJob] = []
+                    dep_failed: list[tuple[PoolJob, list[str]]] = []
+                    for j in pending:
+                        failed_deps = sorted(d for d in j.dependency_ids() if d in failed)
+                        if failed_deps:
+                            dep_failed.append((j, failed_deps))
+                        else:
+                            still_pending.append(j)
+                    pending = still_pending
+                    for df, fdeps in dep_failed:
+                        failed[df.job_id] = f"Phụ thuộc ({', '.join(fdeps)}) thất bại."
+                else:
+                    dep_failed = []
 
             for df, _fdeps in dep_failed:
                 if on_job_error:
@@ -316,13 +329,14 @@ class WorkerPool:
             with self._cond:
                 if not pending and not in_flight_ids:
                     break
+                stop_dispatching = cancel_event.is_set() or (stop_on_error and bool(failed))
                 runnable = (
                     [j for j in pending if j.dependency_ids().issubset(completed_ids)]
-                    if not cancel_event.is_set()
+                    if not stop_dispatching
                     else []
                 )
 
-                if not in_flight_ids and pending and not runnable and not cancel_event.is_set():
+                if not in_flight_ids and pending and not runnable and not stop_dispatching:
                     stuck_jobs = list(pending)
                     pending.clear()
                     for sj in stuck_jobs:
@@ -344,7 +358,7 @@ class WorkerPool:
                 r.profile_id for r in self.manager.list_runtimes() if r.status == "error"
             }
             for job in runnable:
-                if cancel_event.is_set():
+                if cancel_event.is_set() or (stop_on_error and bool(failed)):
                     break
                 rt = self._try_acquire_candidate(task_label=job.job_id)
                 if rt is None:
@@ -391,4 +405,4 @@ class WorkerPool:
         for th in active_threads:
             th.join(timeout=5.0)
 
-        return {"completed": sorted(completed_ids), "failed": failed}
+        return {"completed": sorted(completed_ids), "failed": failed, "skipped": skipped}

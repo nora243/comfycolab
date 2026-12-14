@@ -30,6 +30,11 @@ class RenderSettings:
     sampler_override: str = "auto"  # "auto" | "euler" | "res_multistep" | "lcm"
     scheduler_override: str = "auto"  # "auto" | "simple" | "beta"
     custom_steps: int = 20
+    dered_strength: float = 0.16
+    saturation: float = 0.95
+    contrast: float = 1.03
+    sharpen: float = 0.15
+    color_match_strength: float = 0.25
 
 
 def resolve_shot_render_settings(
@@ -90,6 +95,37 @@ def resolve_shot_render_settings(
             scheduler_override="beta",
             custom_steps=20,
         )
+    if preset == "asmr_realistic":
+        return dataclasses.replace(
+            base,
+            sampler_mode="full",
+            action_lora_name="",
+            action_trigger="",
+            enable_realism_lora=False,
+            sampler_override="euler",
+            scheduler_override="simple",
+            custom_steps=20,
+            dered_strength=0.06,
+            saturation=1.0,
+            contrast=1.02,
+            sharpen=0.18,
+            color_match_strength=0.35,
+        )
+    if preset == "asmr_fast":
+        return dataclasses.replace(
+            base,
+            sampler_mode="pika_flex",
+            action_lora_name="",
+            action_trigger="",
+            enable_realism_lora=False,
+            sampler_override="auto",
+            scheduler_override="auto",
+            dered_strength=0.06,
+            saturation=1.0,
+            contrast=1.02,
+            sharpen=0.18,
+            color_match_strength=0.35,
+        )
     return base
 
 
@@ -132,7 +168,9 @@ def build_shot_workflow(
     - `H3AutoColorBalance.reference_image` points exclusively to the first `start_frame` or
       `environment` asset (never to a neutral-gray cutout character).
     """
-    workflow = str(shot.get("workflow") or "ref2va").lower()
+    workflow = str(shot.get("workflow") or "ref2va").strip().lower()
+    if workflow == "fl2va":
+        workflow = "i2v"
     if workflow not in ("ref2va", "i2v", "t2v"):
         workflow = "ref2va"
 
@@ -352,14 +390,14 @@ def build_shot_workflow(
     if settings.enable_color_balance and caps.has_auto_color_balance:
         cb_inputs: dict[str, Any] = {
             "images": vid_img,
-            "dered_strength": 0.16,
-            "saturation": 0.95,
-            "contrast": 1.03,
-            "sharpen": 0.15,
+            "dered_strength": float(settings.dered_strength),
+            "saturation": float(settings.saturation),
+            "contrast": float(settings.contrast),
+            "sharpen": float(settings.sharpen),
         }
         if color_ref_load_id is not None:
             cb_inputs["reference_image"] = [color_ref_load_id, 0]
-            cb_inputs["color_match_strength"] = 0.25
+            cb_inputs["color_match_strength"] = float(settings.color_match_strength)
         graph["18"] = {"class_type": "H3AutoColorBalance", "inputs": cb_inputs}
         vid_img = ["18", 0]
 

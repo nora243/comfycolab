@@ -20,8 +20,10 @@ from PIL import Image
 from h3_director.app import H3DirectorApp
 from h3_director.batch_production import (
     BatchAssetTask,
+    BatchShotJob,
     build_asset_pool_jobs,
     build_batch_plan,
+    build_cross_script_shot_pool_jobs,
     build_shot_pool_jobs,
     collect_needed_asset_ids,
     compute_pending_shot_indices,
@@ -107,12 +109,29 @@ class MockComfyClient:
     def __init__(self) -> None:
         self.lock = threading.Lock()
         self.queued_records: list[dict[str, Any]] = []
+        self.uploaded_images: list[dict[str, Any]] = []
         self._counter = 0
 
     def get_queue_counts(self, timeout: float = 3.0) -> tuple[int, int]:
         return (0, 0)
 
-    def upload_image(self, local_path: pathlib.Path, subfolder: str = "") -> str:
+    def upload_image(
+        self,
+        local_path: pathlib.Path,
+        subfolder: str = "",
+        force: bool = False,
+        target_aspect_ratio: str | None = None,
+        max_megapixels: float = 4.0,
+    ) -> str:
+        with self.lock:
+            self.uploaded_images.append(
+                {
+                    "local_path": local_path,
+                    "subfolder": subfolder,
+                    "target_aspect_ratio": target_aspect_ratio,
+                    "max_megapixels": max_megapixels,
+                }
+            )
         return f"{subfolder}/{local_path.name}" if subfolder else local_path.name
 
     def upload_video(self, local_path: pathlib.Path, prefix: str = "") -> str:
@@ -126,8 +145,12 @@ class MockComfyClient:
             self._counter += 1
             pid = f"mock_pid_{self._counter}"
             is_video = any(
-                node.get("class_type") == "MiniMaxH3ReferenceToVideo"
-                or node.get("class_type") == "MiniMaxH3FirstLastFrameToVideo"
+                node.get("class_type")
+                in (
+                    "MiniMaxH3ReferenceToVideo",
+                    "MiniMaxH3FirstLastFrameToVideo",
+                    "MiniMaxH3ImageToVideo",
+                )
                 for node in graph.values()
                 if isinstance(node, dict)
             )
@@ -145,7 +168,7 @@ class MockComfyClient:
                     "is_edit": is_edit,
                     "graph": graph,
                     "filename": filename,
-                    "time": time.monotonic(),
+                    "time": time.perf_counter(),
                 }
             )
             return pid
@@ -371,7 +394,7 @@ class BatchPlannerTests(unittest.TestCase):
             self.assertEqual(no_p.status, "missing_prompt")
 
     def test_smoke_real_tap5_scripts(self) -> None:
-        scripts = sorted((PROJECT_ROOT / "kich-ban").glob("gate_keeper_tap_5_chuong_3_*.json"))
+        scripts = sorted((PROJECT_ROOT / "kich-ban").rglob("gate_keeper_tap_5_chuong_3_*.json"))
         self.assertEqual(len(scripts), 4)
         plan, errs = build_batch_plan(
             scripts,
@@ -390,6 +413,62 @@ class BatchPlannerTests(unittest.TestCase):
         self.assertIn("ENV_SERVER_ZERO_CORE", task_ids)
         void_task = next(t for t in plan.asset_tasks if t.ref_id == "ENV_SERVER_ZERO_VOID")
         self.assertGreaterEqual(len(void_task.script_names), 2)
+
+    def test_build_cross_script_shot_pool_jobs_preserves_intra_and_cross_script_deps(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            assets_dir = root / "assets"
+            outputs_dir = root / "outputs"
+            _write_dummy_png(assets_dir / "BASE.png")
+
+            s1 = _write_json(
+                root / "ep1.json",
+                _make_script_dict(
+                    "proj_a",
+                    "Episode 1",
+                    assets={"BASE": {"type": "environment", "file": "BASE.png"}},
+                    shots=[
+                        _make_shot("SHOT_01", ["BASE"]),
+                        _make_shot("SHOT_02", ["@PREV_LAST_FRAME", "BASE"]),
+                    ],
+                ),
+            )
+            s2 = _write_json(
+                root / "ep2.json",
+                _make_script_dict(
+                    "proj_b",
+                    "Episode 2",
+                    assets={"BASE": {"type": "environment", "file": "BASE.png"}},
+                    shots=[
+                        # Cross-script dependency on proj_a/SHOT_02.mp4
+                        _make_shot("SHOT_01", ["@FRAME:proj_a/SHOT_02.mp4:last", "BASE"]),
+                        # Completely independent shot in ep2 that idle GPUs can run immediately!
+                        _make_shot("SHOT_02", ["BASE"]),
+                    ],
+                ),
+            )
+            plan, errs = build_batch_plan([s1, s2], assets_dir, outputs_dir)
+            self.assertEqual(errs, [])
+
+            pending_map = {
+                idx: list(item.pending_shot_indices)
+                for idx, item in enumerate(plan.scripts)
+            }
+            jobs = build_cross_script_shot_pool_jobs(
+                plan.scripts, pending_map, outputs_dir=outputs_dir
+            )
+
+            # Globally unique IDs ordered FIFO script-by-script
+            self.assertEqual(
+                [j.job_id for j in jobs],
+                ["S0:SHOT_01", "S0:SHOT_02", "S1:SHOT_01", "S1:SHOT_02"],
+            )
+            by_id = {j.job_id: j for j in jobs}
+            self.assertIsInstance(by_id["S0:SHOT_01"].payload, BatchShotJob)
+            self.assertEqual(by_id["S0:SHOT_01"].dependency_ids(), set())
+            self.assertEqual(by_id["S0:SHOT_02"].dependency_ids(), {"S0:SHOT_01"})
+            self.assertEqual(by_id["S1:SHOT_01"].dependency_ids(), {"S0:SHOT_02"})
+            self.assertEqual(by_id["S1:SHOT_02"].dependency_ids(), set())
 
 
 class BatchEndToEndAppTests(unittest.TestCase):
@@ -601,6 +680,216 @@ class BatchEndToEndAppTests(unittest.TestCase):
                 self.assertEqual(app.batch_plan.asset_tasks[0].status, "error")
                 self.assertEqual(app.batch_plan.scripts[0].status, "stopped")
                 self.assertFalse((app.outputs_dir / "err_proj" / "E_01.mp4").exists())
+            finally:
+                tk_root.destroy()
+
+    def test_cross_script_multi_gpu_keeps_all_3_gpus_busy_without_script_barrier(self) -> None:
+        """With 3 GPUs and two 4-shot scripts, GPUs 2 & 3 jump into Script 2 before Script 1's 4th shot ends."""
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_root = pathlib.Path(tmp)
+            tk_root, app = self._create_app(tmp_root)
+            try:
+                _write_dummy_png(app.assets_dir / "SHARED_BG.png")
+
+                s1 = _write_json(
+                    tmp_root / "01_ep1.json",
+                    _make_script_dict(
+                        "multi_p1",
+                        "Episode 1",
+                        assets={"SHARED_BG": {"type": "environment", "file": "SHARED_BG.png"}},
+                        shots=[
+                            _make_shot("SHOT_01", ["SHARED_BG"]),
+                            _make_shot("SHOT_02", ["SHARED_BG"]),
+                            _make_shot("SHOT_03", ["SHARED_BG"]),
+                            _make_shot("SHOT_04", ["SHARED_BG"]),
+                        ],
+                    ),
+                )
+                s2 = _write_json(
+                    tmp_root / "02_ep2.json",
+                    _make_script_dict(
+                        "multi_p2",
+                        "Episode 2",
+                        assets={"SHARED_BG": {"type": "environment", "file": "SHARED_BG.png"}},
+                        shots=[
+                            _make_shot("SHOT_01", ["SHARED_BG"]),
+                            _make_shot("SHOT_02", ["SHARED_BG"]),
+                            _make_shot("SHOT_03", ["SHARED_BG"]),
+                            _make_shot("SHOT_04", ["SHARED_BG"]),
+                        ],
+                    ),
+                )
+                app.add_batch_script_paths([s1, s2])
+                app.var_batch_auto_merge.set(True)
+
+                # Configure 3 active GPU workers
+                p2 = app.profile_mgr.add_profile("GPU 2")
+                p3 = app.profile_mgr.add_profile("GPU 3")
+                gpu_ids = ["acc1", p2.id, p3.id]
+                for gid in gpu_ids:
+                    rt = app.profile_mgr.get_runtime(gid)
+                    rt.status = "ready"
+                    rt.gpu_name = "Mock L4"
+                    rt.vram_gb = 24.0
+                    rt.client = MockComfyClient()  # type: ignore[assignment]
+                    rt.caps = ServerCapabilities()
+
+                timeline_lock = threading.Lock()
+                shot_events: list[dict[str, Any]] = []
+                merge_events: list[dict[str, Any]] = []
+
+                def _fake_render_shot_on_worker(
+                    script_data: dict[str, Any],
+                    s_idx: int,
+                    render_state: dict[str, dict[str, Any]],
+                    state_lock: threading.RLock,
+                    output_dir: pathlib.Path,
+                    settings: Any,
+                    force_new_seed: bool,
+                    rt: ProfileRuntime,
+                    on_progress: Any = None,
+                    save_state_fn: Any = None,
+                    on_running_ui: Any = None,
+                ) -> pathlib.Path:
+                    pid = str((script_data.get("project") or {}).get("id") or "")
+                    sid = str(script_data["shots"][s_idx]["id"])
+                    t_start = time.perf_counter()
+                    # Make Script 1's 4th shot intentionally slow so the other 2 GPUs
+                    # MUST steal Script 2's shots before Script 1 finishes!
+                    sleep_sec = 0.35 if (pid == "multi_p1" and sid == "SHOT_04") else 0.06
+                    time.sleep(sleep_sec)
+                    dest = _write_dummy_mp4(output_dir / f"{sid}.mp4")
+                    with state_lock:
+                        render_state[sid] = {
+                            "status": "done",
+                            "output_file": str(dest),
+                            "worker_id": rt.profile_id,
+                        }
+                    if save_state_fn:
+                        save_state_fn()
+                    t_end = time.perf_counter()
+                    with timeline_lock:
+                        shot_events.append(
+                            {
+                                "project_id": pid,
+                                "shot_id": sid,
+                                "gpu": rt.profile_id,
+                                "start": t_start,
+                                "end": t_end,
+                            }
+                        )
+                    return dest
+
+                def _fake_assemble(
+                    clips: Any,
+                    out_path: pathlib.Path,
+                    **kwargs: Any,
+                ) -> tuple[bool, str]:
+                    t_m = time.perf_counter()
+                    _write_dummy_mp4(out_path)
+                    with timeline_lock:
+                        merge_events.append(
+                            {"out": out_path.name, "time": t_m, "clips": len(clips)}
+                        )
+                    return True, f"Merged {len(clips)} clips"
+
+                with mock.patch.object(
+                    app, "_render_shot_on_worker", side_effect=_fake_render_shot_on_worker
+                ), mock.patch(
+                    "h3_director.app.assemble_video_with_subtitles",
+                    side_effect=_fake_assemble,
+                ), mock.patch.object(
+                    messagebox, "showinfo"
+                ), mock.patch.object(
+                    messagebox, "showwarning"
+                ), mock.patch.object(
+                    messagebox, "showerror"
+                ):
+                    self._run_in_mainloop(tk_root, app, app._on_start_batch_production)
+
+                # All 8 shots rendered across all 3 GPUs
+                self.assertEqual(len(shot_events), 8)
+                used_gpus = {e["gpu"] for e in shot_events}
+                self.assertEqual(len(used_gpus), 3, f"Expected all 3 GPUs to work, got {used_gpus}")
+
+                # Core assertion: Script 2 started BEFORE Script 1's slow 4th shot finished!
+                p1_s4 = next(
+                    e
+                    for e in shot_events
+                    if e["project_id"] == "multi_p1" and e["shot_id"] == "SHOT_04"
+                )
+                p2_starts = [e["start"] for e in shot_events if e["project_id"] == "multi_p2"]
+                self.assertEqual(len(p2_starts), 4)
+                self.assertLess(
+                    min(p2_starts),
+                    p1_s4["end"],
+                    "Script 2 must start on idle GPUs before Script 1's last shot finishes!",
+                )
+
+                # Both scripts completed & background-merged cleanly
+                assert app.batch_plan is not None
+                self.assertEqual([s.status for s in app.batch_plan.scripts], ["done", "done"])
+                self.assertEqual(len(merge_events), 2)
+                for s_item in app.batch_plan.scripts:
+                    self.assertIsNotNone(s_item.merged_output)
+                    assert s_item.merged_output is not None
+                    self.assertTrue(s_item.merged_output.is_file())
+            finally:
+                tk_root.destroy()
+
+    def test_phase2_continue_on_error_false_stops_remaining_scripts(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_root = pathlib.Path(tmp)
+            tk_root, app = self._create_app(tmp_root)
+            try:
+                _write_dummy_png(app.assets_dir / "BG.png")
+                s1 = _write_json(
+                    tmp_root / "01.json",
+                    _make_script_dict(
+                        "err_p1",
+                        "Err P1",
+                        assets={"BG": {"type": "environment", "file": "BG.png"}},
+                        shots=[
+                            _make_shot("SHOT_01", ["BG"]),
+                            _make_shot("SHOT_02", ["BG"]),
+                        ],
+                    ),
+                )
+                s2 = _write_json(
+                    tmp_root / "02.json",
+                    _make_script_dict(
+                        "err_p2",
+                        "Err P2",
+                        assets={"BG": {"type": "environment", "file": "BG.png"}},
+                        shots=[_make_shot("SHOT_01", ["BG"])],
+                    ),
+                )
+                app.add_batch_script_paths([s1, s2])
+                app.var_batch_continue_on_error.set(False)
+
+                rt = app.profile_mgr.get_runtime("acc1")
+                rt.status = "ready"
+                rt.gpu_name = "Mock L4"
+                rt.vram_gb = 24.0
+                rt.client = MockComfyClient()  # type: ignore[assignment]
+                rt.caps = ServerCapabilities()
+
+                def _fail_first(*args: Any, **kwargs: Any) -> pathlib.Path:
+                    raise RuntimeError("Simulated Phase 2 GPU failure")
+
+                with mock.patch.object(
+                    app, "_render_shot_on_worker", side_effect=_fail_first
+                ), mock.patch.object(
+                    messagebox, "showwarning"
+                ), mock.patch.object(
+                    messagebox, "showerror"
+                ):
+                    self._run_in_mainloop(tk_root, app, app._on_start_batch_production)
+
+                assert app.batch_plan is not None
+                self.assertEqual(app.batch_plan.scripts[0].status, "error")
+                self.assertEqual(app.batch_plan.scripts[1].status, "stopped")
+                self.assertFalse((app.outputs_dir / "err_p2" / "SHOT_01.mp4").exists())
             finally:
                 tk_root.destroy()
 

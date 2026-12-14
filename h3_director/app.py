@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import datetime
 import hashlib
+import inspect
 import json
 import os
 import pathlib
+import queue
 import random
 import re
 import shutil
@@ -28,11 +30,16 @@ from h3_director.batch_production import (
     BatchAssetTask,
     BatchProductionPlan,
     BatchScriptItem,
+    BatchShotJob,
+    build_asset_dependency_map,
     build_asset_pool_jobs,
     build_batch_plan,
+    build_cross_script_shot_pool_jobs,
     build_shot_pool_jobs,
+    collect_needed_asset_ids,
     compute_pending_shot_indices,
     load_project_state,
+    resolve_asset_dest_path,
     save_project_state,
 )
 from h3_director.colab_manager import (
@@ -50,12 +57,15 @@ from h3_director.postprocess import (
     SubtitleEntry,
     SubtitleStyle,
     assemble_video_with_subtitles,
+    build_item_title_style,
     build_timeline_subtitles,
     export_srt,
+    extract_item_display_name,
     extract_last_frame,
     merge_videos_ffmpeg,
     parse_srt,
     probe_video_info,
+    render_item_title_on_image,
     render_subtitle_on_image,
     write_srt,
 )
@@ -65,14 +75,19 @@ from h3_director.schema import (
     compile_h3_prompt,
     compute_resolution,
     format_from_video_label,
+    get_shot_asmr_last_ref,
     get_shot_dependencies,
+    is_shot_using_asmr_last_frame,
     load_script,
     make_unique_id,
     parse_frame_ref,
     parse_imported_shots,
+    randomize_script_durations,
     resolve_asset_path,
     resolve_video_source_path,
     save_script,
+    set_project_asmr_last_frame,
+    set_shot_asmr_last_frame,
     snap_h3_frames,
     validate_project,
 )
@@ -107,10 +122,42 @@ SHOT_PRESET_CHOICES = (
     ("combat_intense", "🥋 Võ thuật gắt (H3_COMBAT_V3 + prfight2)", "🥋 Võ gắt"),
     ("weapon", "🗡 Vũ khí lạnh (Weapon Combat + BUNNY)", "🗡 Vũ khí"),
     ("gunfu", "🔫 Đấu súng (GunFu + BUNNY)", "🔫 GunFu"),
+    ("asmr_fast", "🔪 ASMR Nhanh (FL2VA Pika Flex 6 bước)", "🔪 ASMR 6b"),
+    ("asmr_realistic", "🔪 ASMR Siêu thực (FL2VA Full 20 bước • euler/simple)", "🔪 ASMR Thực"),
 )
 SHOT_PRESET_LABEL_BY_KEY = {k: lbl for k, lbl, _ in SHOT_PRESET_CHOICES}
 SHOT_PRESET_KEY_BY_LABEL = {lbl: k for k, lbl, _ in SHOT_PRESET_CHOICES}
 SHOT_PRESET_BADGE_BY_KEY = {k: badge for k, _, badge in SHOT_PRESET_CHOICES}
+
+ASSET_SOURCE_CHOICES = (
+    ("auto", "auto - AI tự tạo (T2I / Edit)"),
+    ("local", "local - Ảnh chụp thật từ máy"),
+)
+ASSET_SOURCE_LABEL_BY_KEY = dict(ASSET_SOURCE_CHOICES)
+ASSET_SOURCE_KEY_BY_LABEL = {lbl: k for k, lbl in ASSET_SOURCE_CHOICES}
+
+
+def _upload_image_compat(
+    client: Any,
+    local_path: pathlib.Path,
+    subfolder: str,
+    target_aspect_ratio: str | None = None,
+) -> str:
+    """Upload image, passing `target_aspect_ratio` only if supported by the client implementation."""
+    if target_aspect_ratio:
+        try:
+            sig = inspect.signature(client.upload_image)
+            if "target_aspect_ratio" in sig.parameters or any(
+                p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()
+            ):
+                return client.upload_image(
+                    local_path,
+                    subfolder=subfolder,
+                    target_aspect_ratio=target_aspect_ratio,
+                )
+        except Exception:
+            pass
+    return client.upload_image(local_path, subfolder=subfolder)
 
 
 class H3DirectorApp:
@@ -172,6 +219,7 @@ class H3DirectorApp:
         self.var_asset_type = tk.StringVar(value="character")
         self.var_asset_remove_bg = tk.BooleanVar(value=True)
         self.var_asset_file = tk.StringVar()
+        self.var_asset_source_mode = tk.StringVar(value=ASSET_SOURCE_LABEL_BY_KEY["auto"])
 
         # Shot editor variables
         self.var_shot_duration = tk.StringVar(value="9")
@@ -181,6 +229,8 @@ class H3DirectorApp:
         self.var_shot_preset = tk.StringVar(value=SHOT_PRESET_LABEL_BY_KEY["default"])
         self.var_shot_ref_video = tk.StringVar(value="Chưa gắn video mẫu (<Video 1>)")
         self.var_shot_ref_video_audio = tk.BooleanVar(value=False)
+        self.var_asmr_all_last_frame = tk.BooleanVar(value=False)
+        self.var_shot_use_last_frame = tk.BooleanVar(value=False)
 
         # RenderSettings variables
         self.var_sampler_mode = tk.StringVar(value="pika_flex")
@@ -216,6 +266,8 @@ class H3DirectorApp:
         self.post_cancel_event = threading.Event()
 
         self.var_post_burn_sub = tk.BooleanVar(value=True)
+        self.var_post_show_item_title = tk.BooleanVar(value=False)
+        self.var_post_audio_fade_out = tk.StringVar(value="0.0")
         self.var_post_auto_srt = tk.BooleanVar(value=True)
         self.var_post_sub_source = tk.StringVar(value="script")
         self.var_post_srt_path = tk.StringVar(value="")
@@ -239,6 +291,9 @@ class H3DirectorApp:
         self.var_batch_auto_assets = tk.BooleanVar(value=True)
         self.var_batch_continue_on_error = tk.BooleanVar(value=True)
         self.var_batch_auto_merge = tk.BooleanVar(value=False)
+        self.var_batch_asmr_last_frame = tk.BooleanVar(value=False)
+        self.var_batch_random_duration = tk.BooleanVar(value=False)
+        self.var_batch_show_item_title = tk.BooleanVar(value=False)
         self.var_batch_summary = tk.StringVar(
             value="Chưa chọn kịch bản nào. Bấm '+ Chọn nhiều file JSON...' để thêm vào hàng đợi sản xuất."
         )
@@ -549,13 +604,22 @@ class H3DirectorApp:
             values=("start_frame", "environment", "character"),
             state="readonly",
             width=20,
-        ).pack(anchor=tk.W, pady=(2, 8))
+        ).pack(anchor=tk.W, pady=(2, 6))
+
+        ttk.Label(form, text="Nguồn ảnh:").pack(anchor=tk.W)
+        ttk.Combobox(
+            form,
+            textvariable=self.var_asset_source_mode,
+            values=[lbl for _, lbl in ASSET_SOURCE_CHOICES],
+            state="readonly",
+            width=28,
+        ).pack(anchor=tk.W, pady=(2, 6))
 
         ttk.Checkbutton(
             form,
             text="Tách nền xám tự động (H3AutoNeutralBG)",
             variable=self.var_asset_remove_bg,
-        ).pack(anchor=tk.W, pady=(0, 8))
+        ).pack(anchor=tk.W, pady=(0, 6))
 
         ttk.Label(form, text="Tên/đường dẫn file:").pack(anchor=tk.W)
         ttk.Entry(form, textvariable=self.var_asset_file, width=32).pack(
@@ -644,8 +708,21 @@ class H3DirectorApp:
             side=tk.LEFT, padx=2
         )
         ttk.Button(
+            shot_mgr, text="🎲 Random 5–10s", command=self._on_randomize_durations
+        ).pack(side=tk.LEFT, padx=4)
+        ttk.Button(
             shot_mgr, text="✕ Xóa", width=7, command=self._on_delete_selected_shot
         ).pack(side=tk.RIGHT)
+
+        self.frm_asmr_controls = ttk.Frame(left, padding=(0, 6, 0, 0))
+        self.frm_asmr_controls.pack(fill=tk.X)
+        self.chk_asmr_all_last_frame = ttk.Checkbutton(
+            self.frm_asmr_controls,
+            text="🔪 Dùng ảnh cuối (Last Frame) cho toàn bộ video (tắt = chỉ First Frame)",
+            variable=self.var_asmr_all_last_frame,
+            command=self._on_toggle_asmr_all_last_frame,
+        )
+        self.chk_asmr_all_last_frame.pack(side=tk.LEFT, anchor=tk.W)
 
         right = ttk.Frame(paned, padding=(10, 0, 0, 0))
         paned.add(right, weight=3)
@@ -1226,6 +1303,11 @@ class H3DirectorApp:
         ).pack(anchor=tk.W)
         ttk.Checkbutton(
             chk_row,
+            text="🏷 Hiển thị phụ đề tên vật phẩm đang cắt (phía trên video)",
+            variable=self.var_post_show_item_title,
+        ).pack(anchor=tk.W)
+        ttk.Checkbutton(
+            chk_row,
             text="Xuất kèm file .SRT đồng bộ theo video dài",
             variable=self.var_post_auto_srt,
         ).pack(anchor=tk.W)
@@ -1234,6 +1316,17 @@ class H3DirectorApp:
             text="Nền hộp tối mờ sau phụ đề (dễ đọc)",
             variable=self.var_post_bg_box,
         ).pack(anchor=tk.W)
+        fade_row = ttk.Frame(chk_row)
+        fade_row.pack(fill=tk.X, pady=(3, 0))
+        ttk.Label(fade_row, text="🎵 Nhỏ dần nhạc cuối mỗi cảnh (giây, 0 = tắt):").pack(side=tk.LEFT)
+        ttk.Spinbox(
+            fade_row,
+            from_=0.0,
+            to=4.0,
+            increment=0.2,
+            width=5,
+            textvariable=self.var_post_audio_fade_out,
+        ).pack(side=tk.LEFT, padx=(6, 0))
 
         sgrid = ttk.Frame(cfg_lf)
         sgrid.pack(fill=tk.X, pady=4)
@@ -1331,6 +1424,7 @@ class H3DirectorApp:
 
         for var in (
             self.var_post_burn_sub,
+            self.var_post_show_item_title,
             self.var_post_bg_box,
             self.var_post_font,
             self.var_post_font_size,
@@ -1488,6 +1582,26 @@ class H3DirectorApp:
             opt_row,
             text="Tự động ghép video dài (+ VietSub) sau mỗi kịch bản",
             variable=self.var_batch_auto_merge,
+        ).pack(side=tk.LEFT, padx=(0, 14))
+
+        opt_row_asmr = ttk.Frame(self.tab_batch)
+        opt_row_asmr.pack(fill=tk.X, pady=(0, 6))
+        ttk.Checkbutton(
+            opt_row_asmr,
+            text="🔪 Bật Last Frame cho tất cả ASMR (mặc định chỉ First Frame)",
+            variable=self.var_batch_asmr_last_frame,
+            command=lambda: self.refresh_batch_tab(keep_live_status=False),
+        ).pack(side=tk.LEFT, padx=(0, 16))
+        ttk.Checkbutton(
+            opt_row_asmr,
+            text="🎲 Random thời lượng 5–10s mỗi cảnh (tránh độ dài cố định)",
+            variable=self.var_batch_random_duration,
+            command=lambda: self.refresh_batch_tab(keep_live_status=False),
+        ).pack(side=tk.LEFT, padx=(0, 16))
+        ttk.Checkbutton(
+            opt_row_asmr,
+            text="🏷 Hiện tên vật phẩm phía trên video (khi ghép)",
+            variable=self.var_batch_show_item_title,
         ).pack(side=tk.LEFT)
 
         act_row = ttk.Frame(self.tab_batch)
@@ -1778,11 +1892,63 @@ class H3DirectorApp:
         self._load_state()
         self.refresh_assets_tree()
         self.refresh_shots_tree()
+        self._sync_asmr_last_frame_controls()
+        proj_cfg = data.get("project") or {}
+        if "show_item_title" in proj_cfg:
+            self.var_post_show_item_title.set(bool(proj_cfg["show_item_title"]))
+        if "audio_fade_out_sec" in proj_cfg:
+            try:
+                self.var_post_audio_fade_out.set(f"{max(0.0, float(proj_cfg['audio_fade_out_sec'])):g}")
+            except (TypeError, ValueError):
+                self.var_post_audio_fade_out.set("0.0")
+        else:
+            self.var_post_audio_fade_out.set("0.0")
         if hasattr(self, "tree_post_clips"):
             self.refresh_postprocess_tab(preserve_custom=False)
         self.log(
             f"Đã mở kịch bản '{data['project']['title']}' ({len(data['assets'])} assets, {len(data['shots'])} shots)."
         )
+        if data.get("template") in ("asmr_cut_half", "laser_cleaning", "choice_showcase"):
+            pid = self._project_id()
+            local_total = 0
+            local_missing = 0
+            auto_total = 0
+            for aid, ainfo in (data.get("assets") or {}).items():
+                if not aid.endswith("_FIRST"):
+                    continue
+                if str(ainfo.get("source_mode") or "auto").lower() == "local":
+                    local_total += 1
+                    p_local = resolve_asset_path(ainfo.get("file", ""), self.assets_dir, pid)
+                    if not (ainfo.get("file") and p_local.is_file()):
+                        local_missing += 1
+                else:
+                    auto_total += 1
+            if data.get("template") == "choice_showcase":
+                tag_lbl = "Video Chọn Lựa"
+                hook_txt = str((data.get("project") or {}).get("choice_hook") or "").strip()
+                mode_summary = (
+                    f"Câu hỏi chọn lựa: '{hook_txt}' | I2V 1 ảnh đầu chân thực"
+                    if hook_txt
+                    else "Chế độ I2V 1 ảnh đầu siêu thực (hiển thị tiêu đề lựa chọn phía trên video)"
+                )
+            else:
+                last_enabled_n = sum(
+                    1
+                    for s in (data.get("shots") or [])
+                    if is_shot_using_asmr_last_frame(s, data.get("assets"))
+                )
+                mode_summary = (
+                    f"Last Frame: Đang bật {last_enabled_n}/{len(data['shots'])} cảnh"
+                    if last_enabled_n > 0
+                    else "Chế độ mặc định: CHỈ DÙNG FIRST FRAME (I2V thuần; có thể bật Last Frame cho toàn bộ hoặc từng cảnh ở Tab 3)"
+                )
+                tag_lbl = "Laser Tẩy Rỉ Sét" if data.get("template") == "laser_cleaning" else "ASMR Cắt đôi"
+            self.log(
+                f"[{tag_lbl}] Đã nhận diện {len(data['shots'])} vật thể "
+                f"(First Frame: {auto_total} AI tự tạo, {local_total} ảnh chụp thật"
+                + (f" — thiếu {local_missing} ảnh thật" if local_missing else "")
+                + f"; {mode_summary})."
+            )
 
         with self._state_lock:
             state_snap = {k: dict(v) for k, v in self.render_state.items()}
@@ -1894,7 +2060,15 @@ class H3DirectorApp:
                 file_col = info.get("file", "")
                 resolved = resolve_asset_path(file_col, self.assets_dir, pid)
                 exists = bool(file_col) and resolved.is_file()
-                status_text = "✓ Có file" if exists else "✗ Thiếu file"
+                src_mode = str(info.get("source_mode") or "auto").strip().lower()
+                if exists:
+                    status_text = "✓ Ảnh thật" if src_mode == "local" else "✓ Có file"
+                elif src_mode == "local":
+                    status_text = "📷 Thiếu ảnh thật"
+                elif info.get("edit_refs"):
+                    status_text = "✗ Thiếu (Edit)"
+                else:
+                    status_text = "✗ Thiếu (T2I)"
             self.tree_assets.insert(
                 "",
                 tk.END,
@@ -1973,6 +2147,10 @@ class H3DirectorApp:
         self.var_asset_type.set(info.get("type", "environment"))
         self.var_asset_remove_bg.set(bool(info.get("remove_bg", False)))
         self.var_asset_file.set(info.get("file", ""))
+        sm_key = str(info.get("source_mode") or "auto").strip().lower()
+        if sm_key not in ASSET_SOURCE_LABEL_BY_KEY:
+            sm_key = "auto"
+        self.var_asset_source_mode.set(ASSET_SOURCE_LABEL_BY_KEY[sm_key])
 
         self.txt_asset_gen_prompt.delete("1.0", tk.END)
         if info.get("gen_prompt"):
@@ -2072,6 +2250,7 @@ class H3DirectorApp:
                 self.var_asset_file.set(str(src))
         if self.selected_asset_id in self.script_data["assets"]:
             self.script_data["assets"][self.selected_asset_id].pop("from_video", None)
+        self.var_asset_source_mode.set(ASSET_SOURCE_LABEL_BY_KEY["local"])
         self._on_save_asset_edit()
 
     def _on_pick_asset_from_video(self) -> tk.Toplevel | None:
@@ -2107,6 +2286,9 @@ class H3DirectorApp:
         info["type"] = self.var_asset_type.get()
         info["remove_bg"] = bool(self.var_asset_remove_bg.get())
         info["file"] = self.var_asset_file.get().strip()
+        sm_key = ASSET_SOURCE_KEY_BY_LABEL.get(self.var_asset_source_mode.get(), "auto")
+        if sm_key == "local" or "source_mode" in info:
+            info["source_mode"] = sm_key
         gp = self.txt_asset_gen_prompt.get("1.0", tk.END).strip()
         if gp:
             info["gen_prompt"] = gp
@@ -2173,6 +2355,16 @@ class H3DirectorApp:
             text="+ @PREV_LAST_FRAME",
             command=lambda: self._add_shot_ref("@PREV_LAST_FRAME"),
         ).pack(side=tk.LEFT)
+
+        assets_map = self.script_data.get("assets") if self.script_data else {}
+        if get_shot_asmr_last_ref(shot, assets_map):
+            self.var_shot_use_last_frame.set(is_shot_using_asmr_last_frame(shot, assets_map))
+            ttk.Checkbutton(
+                ref_bar,
+                text="🔪 Dùng ảnh cuối (Last Frame) cho cảnh này",
+                variable=self.var_shot_use_last_frame,
+                command=self._on_toggle_shot_use_last_frame,
+            ).pack(side=tk.RIGHT, padx=(8, 0))
 
         refs = shot.get("refs") or []
         if not refs:
@@ -2254,6 +2446,9 @@ class H3DirectorApp:
                             if info.get("remove_bg") and self.var_auto_bg.get():
                                 badge_text = "Tách nền xám"
                                 badge_fg = "#1d4ed8"
+                            elif str(info.get("source_mode") or "auto").lower() == "local":
+                                badge_text = "Ảnh thật (local)"
+                                badge_fg = "#0f766e"
                             else:
                                 badge_text = "Giữ nguyên nền"
                                 badge_fg = "#15803d"
@@ -2294,11 +2489,21 @@ class H3DirectorApp:
                             badge_fg = "#dc2626"
                     else:
                         tk_img = self._make_placeholder_thumb("THIEU FILE", "#7f1d1d")
-                        badge_text = "THIẾU FILE"
+                        if str(info.get("source_mode") or "auto").lower() == "local":
+                            badge_text = "THIẾU ẢNH THẬT"
+                        else:
+                            badge_text = "THIẾU FILE"
                         badge_fg = "#dc2626"
 
             self._tk_images.append(tk_img)
-            ttk.Label(card, text=f"<Picture {idx}>", font=("Segoe UI", 8, "bold")).pack()
+            wf_cur = str(shot.get("workflow") or "ref2va").strip().lower()
+            if wf_cur in ("i2v", "fl2va") and idx == 1:
+                slot_lbl = "First Frame (0.0s)"
+            elif wf_cur in ("i2v", "fl2va") and idx == 2:
+                slot_lbl = "Last Frame (Cuối)"
+            else:
+                slot_lbl = f"<Picture {idx}>"
+            ttk.Label(card, text=slot_lbl, font=("Segoe UI", 8, "bold")).pack()
             ttk.Label(card, image=tk_img).pack(pady=2)
             ttk.Label(card, text=ref_id[:16], font=("Segoe UI", 8)).pack()
             ttk.Label(card, text=badge_text, foreground=badge_fg, font=("Segoe UI", 8, "bold")).pack()
@@ -3181,6 +3386,73 @@ class H3DirectorApp:
 
         self._render_shot_ref_strip(shot)
         self._refresh_shot_ref_video_ui(shot)
+        self._sync_asmr_last_frame_controls()
+
+    def _sync_asmr_last_frame_controls(self) -> None:
+        if not self.script_data:
+            self.var_asmr_all_last_frame.set(False)
+            self.var_shot_use_last_frame.set(False)
+            if hasattr(self, "chk_asmr_all_last_frame"):
+                self.chk_asmr_all_last_frame.configure(state=tk.DISABLED)
+            return
+        assets = self.script_data.get("assets") or {}
+        shots = self.script_data.get("shots") or []
+        eligible = [s for s in shots if get_shot_asmr_last_ref(s, assets)]
+        if hasattr(self, "chk_asmr_all_last_frame"):
+            self.chk_asmr_all_last_frame.configure(
+                state=tk.NORMAL if eligible else tk.DISABLED
+            )
+        all_on = bool(eligible) and all(
+            is_shot_using_asmr_last_frame(s, assets) for s in eligible
+        )
+        self.var_asmr_all_last_frame.set(all_on)
+        if self.selected_shot_idx is not None and 0 <= self.selected_shot_idx < len(shots):
+            cur_shot = shots[self.selected_shot_idx]
+            self.var_shot_use_last_frame.set(is_shot_using_asmr_last_frame(cur_shot, assets))
+        else:
+            self.var_shot_use_last_frame.set(False)
+
+    def _on_toggle_asmr_all_last_frame(self) -> None:
+        if not self.script_data:
+            return
+        enabled = bool(self.var_asmr_all_last_frame.get())
+        updated = set_project_asmr_last_frame(self.script_data, enabled)
+        self.refresh_shots_tree()
+        if self.selected_shot_idx is not None:
+            self._show_shot_details(self.selected_shot_idx)
+        else:
+            self._sync_asmr_last_frame_controls()
+        mode_txt = "BẬT Last Frame (2 ảnh FL2VA)" if enabled else "TẮT Last Frame (chỉ First Frame I2V)"
+        self.log(f"[ASMR] Đã chuyển {updated} cảnh sang chế độ: {mode_txt}.")
+
+    def _on_toggle_shot_use_last_frame(self) -> None:
+        if not self.script_data or self.selected_shot_idx is None:
+            return
+        shots = self.script_data.get("shots") or []
+        if not (0 <= self.selected_shot_idx < len(shots)):
+            return
+        shot = shots[self.selected_shot_idx]
+        enabled = bool(self.var_shot_use_last_frame.get())
+        if set_shot_asmr_last_frame(shot, enabled, assets=self.script_data.get("assets")):
+            self.refresh_shots_tree()
+            self._show_shot_details(self.selected_shot_idx)
+            mode_txt = "BẬT Last Frame (2 ảnh)" if enabled else "TẮT Last Frame (chỉ First Frame)"
+            self.log(f"{shot['id']}: đã {mode_txt}.")
+
+    def _on_randomize_durations(self) -> None:
+        if not self.script_data or not (self.script_data.get("shots") or []):
+            return
+        updated = randomize_script_durations(self.script_data, min_sec=5.0, max_sec=10.0)
+        self.refresh_shots_tree()
+        if self.selected_shot_idx is not None:
+            self._show_shot_details(self.selected_shot_idx)
+        shots = self.script_data.get("shots") or []
+        total_actual = sum(snap_h3_frames(float(s.get("duration", 6))) / 24.0 for s in shots)
+        durs_preview = ", ".join(f"{int(round(float(s.get('duration', 6))))}s" for s in shots)
+        self.log(
+            f"[Random Thời Lượng] Đã random {updated} cảnh trong khoảng 5–10s "
+            f"(tổng thực tế ~{total_actual:.1f}s): {durs_preview}."
+        )
 
     def _refresh_shot_ref_video_ui(self, shot: dict[str, Any]) -> None:
         vids = list(shot.get("ref_videos") or [])
@@ -4099,7 +4371,74 @@ class H3DirectorApp:
                 "Tất cả các cảnh đều đã render xong. Bật 'Render lại cả các cảnh đã xong' nếu muốn chạy lại.",
             )
             return
-        self._start_render_worker(indices, force_new_seed=False)
+
+        assets_map = self.script_data.get("assets") or {}
+        proj_id = self._project_id()
+        needed_ids = collect_needed_asset_ids(self.script_data, indices)
+        auto_asset_ids: list[str] = []
+        blocking_missing: list[tuple[str, str, str]] = []
+
+        for aid in needed_ids:
+            info = assets_map.get(aid)
+            if not info or isinstance(info.get("from_video"), dict):
+                continue
+            dest_p = resolve_asset_dest_path(aid, info, self.assets_dir, proj_id)
+            if dest_p.is_file():
+                continue
+            src_mode = str(info.get("source_mode") or "auto").strip().lower()
+            gp = str(info.get("gen_prompt") or "").strip()
+            fname = str(info.get("file") or dest_p.name)
+            if src_mode == "local":
+                blocking_missing.append((aid, fname, "ảnh chụp thật (local)"))
+            elif not gp:
+                blocking_missing.append((aid, fname, "thiếu gen_prompt"))
+            else:
+                auto_asset_ids.append(aid)
+
+        auto_set = set(auto_asset_ids)
+        changed = True
+        while changed:
+            changed = False
+            for aid in list(auto_asset_ids):
+                if aid not in auto_set:
+                    continue
+                info = assets_map.get(aid) or {}
+                if not info.get("edit_refs_required"):
+                    continue
+                for er in info.get("edit_refs") or []:
+                    cand_id, cand_path = self._parse_edit_ref_spec(
+                        er, assets_map=assets_map, project_id=proj_id
+                    )
+                    if cand_path and cand_path.is_file():
+                        continue
+                    if cand_id in auto_set:
+                        continue
+                    auto_set.discard(aid)
+                    blocking_missing.append(
+                        (
+                            aid,
+                            str(info.get("file") or f"{aid}.png"),
+                            f"chờ ảnh nguồn '{cand_id}'",
+                        )
+                    )
+                    changed = True
+                    break
+        auto_asset_ids = [aid for aid in auto_asset_ids if aid in auto_set]
+
+        if blocking_missing:
+            lines = [f"• {aid} -> {fname} ({reason})" for aid, fname, reason in blocking_missing[:10]]
+            if len(blocking_missing) > 10:
+                lines.append(f"... và {len(blocking_missing) - 10} ảnh khác.")
+            msg = (
+                "Một số ảnh đầu vào bắt buộc đang thiếu file nên chưa thể chạy tự động:\n\n"
+                + "\n".join(lines)
+                + f"\n\nHãy chọn/đặt ảnh vào '{self.assets_dir}' (hoặc chuyển sang AI tự tạo ở Tab 2)."
+            )
+            self.log("[Chặn Chạy tất cả] " + " | ".join(lines))
+            messagebox.showwarning("Thiếu ảnh nguồn bắt buộc", msg)
+            return
+
+        self._start_render_worker(indices, force_new_seed=False, auto_asset_ids=auto_asset_ids)
 
     def _on_run_selected_shot(self) -> None:
         if not self.script_data or self.selected_shot_idx is None:
@@ -4249,7 +4588,11 @@ class H3DirectorApp:
                 raise FileNotFoundError(
                     f"Thiếu file tham chiếu cho <Picture {r_pos}> ({ref_id}): {local_path}"
                 )
-            remote_path = client.upload_image(local_path, subfolder=subfolder)
+            proj_aspect_ratio = str((data.get("project") or {}).get("aspect_ratio") or "9:16")
+            crop_ar = proj_aspect_ratio if bool(info.get("crop_to_aspect", False)) else None
+            remote_path = _upload_image_compat(
+                client, local_path, subfolder=subfolder, target_aspect_ratio=crop_ar
+            )
             uploaded.append(
                 {
                     "ref_id": ref_id,
@@ -4408,7 +4751,12 @@ class H3DirectorApp:
             self._save_state()
         return dest_video
 
-    def _start_render_worker(self, shot_indices: list[int], force_new_seed: bool) -> None:
+    def _start_render_worker(
+        self,
+        shot_indices: list[int],
+        force_new_seed: bool,
+        auto_asset_ids: list[str] | None = None,
+    ) -> None:
         counts = self.pool.summary_counts()
         if counts["ready"] == 0 and counts["busy"] == 0 and counts["connecting"] == 0:
             messagebox.showwarning(
@@ -4438,10 +4786,15 @@ class H3DirectorApp:
                 )
             )
 
+        pending_assets = list(auto_asset_ids or [])
+        total_assets = len(pending_assets)
         total = len(jobs)
-        done_counter = {"n": 0}
+        total_work = max(1, total_assets + total)
+        done_counter = {"n": 0, "assets_done": 0}
         cnt_lock = threading.Lock()
         script_snapshot = self.script_data
+        proj_id = str((script_snapshot.get("project") or {}).get("id") or "h3_project")
+        proj_aspect_ratio = str((script_snapshot.get("project") or {}).get("aspect_ratio") or "9:16")
         output_dir = self._project_output_dir()
 
         def _run_shot_job(job: PoolJob, rt: ProfileRuntime) -> pathlib.Path:
@@ -4452,10 +4805,12 @@ class H3DirectorApp:
                 if max_v > 0:
                     rt.current_task = f"{sid} ({val}/{max_v})"
                     with cnt_lock:
-                        cur_done = done_counter["n"]
+                        cur_shots = done_counter["n"]
+                        cur_assets = done_counter["assets_done"]
+                    cur_total = cur_assets + cur_shots
                     self._set_progress(
-                        (cur_done / total) * 100.0,
-                        f"Đang chạy ({cur_done}/{total} xong) | {rt.profile_id}: {sid} {val}/{max_v}",
+                        (cur_total / total_work) * 100.0,
+                        f"Đang chạy ({cur_shots}/{total} xong) | {rt.profile_id}: {sid} {val}/{max_v}",
                     )
 
             return self._render_shot_on_worker(
@@ -4476,7 +4831,8 @@ class H3DirectorApp:
             with cnt_lock:
                 done_counter["n"] += 1
                 cur_done = done_counter["n"]
-            self._set_progress((cur_done / total) * 100.0, f"Hoàn thành {cur_done}/{total} cảnh")
+                cur_total = done_counter["assets_done"] + cur_done
+            self._set_progress((cur_total / total_work) * 100.0, f"Hoàn thành {cur_done}/{total} cảnh")
             self.root.after(0, self.refresh_shots_tree)
             self.root.after(0, self.refresh_assets_tree)
             self.log(f"[OK - {rt.profile_id}] Đã lưu video {job.job_id} -> {dest_video}")
@@ -4507,7 +4863,104 @@ class H3DirectorApp:
         def _batch_coordinator() -> None:
             t0 = time.monotonic()
             try:
-                self._set_progress(0.0, f"Đang điều phối {total} cảnh tới các GPU rảnh...")
+                if pending_assets:
+                    self.log(
+                        f"[1-Click] Bước 1/2: Tự động tạo {total_assets} ảnh tham chiếu còn thiếu theo thứ tự phụ thuộc..."
+                    )
+                    self._set_progress(0.0, f"Bước 1/2: Đang tạo {total_assets} ảnh tham chiếu...")
+                    deps_map = build_asset_dependency_map(
+                        pending_assets, assets_map, self.assets_dir, proj_id
+                    )
+                    asset_jobs = [
+                        PoolJob(
+                            job_id=rid,
+                            payload=rid,
+                            depends_on=deps_map.get(rid) or None,
+                        )
+                        for rid in pending_assets
+                    ]
+
+                    def _run_auto_asset(job: PoolJob, rt: ProfileRuntime) -> pathlib.Path | None:
+                        rid = str(job.payload)
+                        ainfo = assets_map[rid]
+                        dest_p = resolve_asset_dest_path(rid, ainfo, self.assets_dir, proj_id)
+                        return self._generate_asset_on_worker(
+                            ref_id=rid,
+                            info=ainfo,
+                            aspect_ratio=proj_aspect_ratio,
+                            project_id=proj_id,
+                            assets_map=assets_map,
+                            dest_path=dest_p,
+                            rt=rt,
+                            skip_if_exists=True,
+                        )
+
+                    def _on_asset_done(
+                        job: PoolJob, rt: ProfileRuntime, dest: pathlib.Path | None
+                    ) -> None:
+                        with cnt_lock:
+                            done_counter["assets_done"] += 1
+                            ad = done_counter["assets_done"]
+                        self._set_progress(
+                            (ad / total_work) * 100.0,
+                            f"Bước 1/2: Tạo ảnh {ad}/{total_assets} ({job.job_id})",
+                        )
+                        if dest is not None:
+                            self.log(f"[OK - {rt.profile_id}] Đã lưu ảnh {job.job_id} -> {dest}")
+                        self.root.after(0, self.refresh_assets_tree)
+
+                    def _on_asset_err(
+                        job: PoolJob, rt: ProfileRuntime | None, exc: Exception
+                    ) -> None:
+                        wname = rt.profile_id if rt else "pool"
+                        self.log(f"[Lỗi tạo ảnh - {wname}] {job.job_id}: {exc}")
+
+                    asset_summary = self.pool.run_batch_parallel(
+                        jobs=asset_jobs,
+                        run_fn=_run_auto_asset,
+                        cancel_event=self.cancel_event,
+                        on_job_done=_on_asset_done,
+                        on_job_error=_on_asset_err,
+                        on_worker_change=self._schedule_refresh_profiles,
+                    )
+                    if self.cancel_event.is_set():
+                        self._mark_running_shots_pending()
+                        self._set_progress(0.0, "Đã dừng")
+                        self.log("Đã dừng ở bước tạo ảnh tham chiếu.")
+                        return
+                    if asset_summary["failed"]:
+                        elapsed = self._format_elapsed(time.monotonic() - t0)
+                        first_err = next(iter(asset_summary["failed"].values()))
+                        err_lines = [
+                            f"• {aid}: {err}"
+                            for aid, err in list(asset_summary["failed"].items())[:5]
+                        ]
+                        self._set_progress(
+                            100.0,
+                            f"Lỗi tạo ảnh ({len(asset_summary['failed'])}/{total_assets})",
+                        )
+                        self.notifier.notify_error(
+                            title=f"Lỗi tạo ảnh tham chiếu ({len(asset_summary['failed'])}/{total_assets})",
+                            error_msg="\n".join(err_lines),
+                            details=f"Thời gian chạy: {elapsed}",
+                            project_name=self._project_display_name(),
+                            on_log=self.log,
+                        )
+                        self.root.after(
+                            0,
+                            lambda err=first_err, n=len(asset_summary["failed"]): messagebox.showwarning(
+                                "Lỗi tạo ảnh tham chiếu",
+                                f"{n} ảnh bị lỗi nên chưa bắt đầu render video. Lỗi đầu tiên:\n{err}",
+                            ),
+                        )
+                        return
+                    self.root.after(0, self.refresh_assets_tree)
+
+                phase_prefix = "Bước 2/2: " if pending_assets else ""
+                self._set_progress(
+                    (done_counter["assets_done"] / total_work) * 100.0,
+                    f"{phase_prefix}Đang điều phối {total} cảnh tới các GPU rảnh...",
+                )
                 summary = self.pool.run_batch_parallel(
                     jobs=jobs,
                     run_fn=_run_shot_job,
@@ -4890,9 +5343,12 @@ class H3DirectorApp:
                 assert rt.client is not None and rt.caps is not None
                 client, caps = rt.client, rt.caps
                 client_id = uuid.uuid4().hex
-                aspect_ratio = (
-                    self.script_data["project"].get("aspect_ratio", "9:16")
-                    if use_project_ratio
+                info = self.script_data["assets"][ref_id]
+                proj_ar = self.script_data["project"].get("aspect_ratio", "9:16")
+                aspect_ratio = proj_ar if use_project_ratio else None
+                crop_ar = (
+                    proj_ar
+                    if (use_project_ratio or bool(info.get("crop_to_aspect", False)))
                     else None
                 )
                 subfolder = f"h3_edit_refs/{self._project_id()}"
@@ -4905,7 +5361,9 @@ class H3DirectorApp:
                 for idx, p in enumerate(source_paths, start=1):
                     if self.cancel_event.is_set():
                         raise InterruptedError("Đã dừng.")
-                    rp = client.upload_image(p, subfolder=subfolder)
+                    rp = _upload_image_compat(
+                        client, p, subfolder=subfolder, target_aspect_ratio=crop_ar
+                    )
                     uploaded_paths.append(rp)
                     self.log(f"[{rt.profile_id}]   <Picture {idx}> -> {rp}")
 
@@ -4940,9 +5398,7 @@ class H3DirectorApp:
                 if not img_out:
                     raise RuntimeError(f"Không nhận được ảnh cho {ref_id}.")
 
-                info = self.script_data["assets"][ref_id]
-                fname = info.get("file") or f"{ref_id}.png"
-                dest = self.assets_dir / fname
+                dest = resolve_asset_dest_path(ref_id, info, self.assets_dir, self._project_id())
                 client.download_file(img_out, dest)
                 self.log(f"[OK - {rt.profile_id}] Đã lưu ảnh Edit Image -> {dest}")
                 self._set_progress(100.0, f"Hoàn tất Edit Image: {ref_id}")
@@ -4983,16 +5439,69 @@ class H3DirectorApp:
         if not self.script_data:
             return
         pid = self._project_id()
-        targets = []
-        for ref_id, info in self.script_data["assets"].items():
+        assets_map = self.script_data["assets"]
+        needed_asmr_ids: set[str] | None = None
+        if self.script_data.get("template") == "asmr_cut_half":
+            all_shot_idx = list(range(len(self.script_data.get("shots") or [])))
+            needed_asmr_ids = set(collect_needed_asset_ids(self.script_data, all_shot_idx))
+        skipped_local: list[str] = []
+        candidates: list[str] = []
+        for ref_id, info in assets_map.items():
+            if needed_asmr_ids is not None and ref_id not in needed_asmr_ids:
+                continue
             if isinstance(info.get("from_video"), dict):
                 continue
             p = resolve_asset_path(info.get("file", ""), self.assets_dir, pid)
-            if not p.is_file() and info.get("gen_prompt"):
-                targets.append(ref_id)
+            if p.is_file():
+                continue
+            if str(info.get("source_mode") or "auto").strip().lower() == "local":
+                skipped_local.append(ref_id)
+                continue
+            if info.get("gen_prompt"):
+                candidates.append(ref_id)
+
+        cand_set = set(candidates)
+        blocked_local: list[str] = []
+        changed = True
+        while changed:
+            changed = False
+            for ref_id in list(candidates):
+                if ref_id not in cand_set:
+                    continue
+                info = assets_map.get(ref_id) or {}
+                if not info.get("edit_refs_required"):
+                    continue
+                for er in info.get("edit_refs") or []:
+                    cand_id, ep = self._parse_edit_ref_spec(er, assets_map=assets_map, project_id=pid)
+                    if (ep and ep.is_file()) or cand_id in cand_set:
+                        continue
+                    cand_set.discard(ref_id)
+                    blocked_local.append(f"{ref_id} (chờ {cand_id})")
+                    changed = True
+                    break
+
+        targets = [rid for rid in candidates if rid in cand_set]
+        if skipped_local:
+            self.log(
+                f"[Bỏ qua ảnh thật local] Không tự tạo T2I cho: {', '.join(skipped_local)}"
+            )
+        if blocked_local:
+            self.log(
+                f"[Chờ ảnh nguồn] Chưa thể Edit Image cho: {', '.join(blocked_local)}"
+            )
+
         if not targets:
+            extra = ""
+            if skipped_local or blocked_local:
+                parts = []
+                if skipped_local:
+                    parts.append(f"• Ảnh chụp thật đang thiếu file: {', '.join(skipped_local)}")
+                if blocked_local:
+                    parts.append(f"• Ảnh Edit bị chặn do thiếu ảnh gốc: {', '.join(blocked_local)}")
+                extra = "\n\n" + "\n".join(parts)
             messagebox.showinfo(
-                "Thông báo", "Không có asset nào bị thiếu file mà có sẵn gen_prompt."
+                "Thông báo",
+                "Không có asset AI tự tạo nào bị thiếu file mà đủ điều kiện chạy." + extra,
             )
             return
         self._start_asset_gen_worker(targets)
@@ -5012,6 +5521,16 @@ class H3DirectorApp:
             self.log(f"[{rt.profile_id}] [Bỏ qua] {ref_id} đã có sẵn file -> {dest_path}")
             return dest_path
 
+        source_mode = str(info.get("source_mode") or "auto").strip().lower()
+        if source_mode == "local":
+            if dest_path.is_file():
+                self.log(f"[{rt.profile_id}] [Ảnh thật] Dùng ảnh có sẵn cho {ref_id} -> {dest_path}")
+                return dest_path
+            raise FileNotFoundError(
+                f"Thiếu ảnh chụp thật (source_mode=local) cho {ref_id}: {dest_path}. "
+                "Hãy chọn ảnh thật ở Tab 2 hoặc chép vào thư mục assets\\."
+            )
+
         assert rt.client is not None and rt.caps is not None
         client, caps = rt.client, rt.caps
         gp = str(info.get("gen_prompt", "")).strip()
@@ -5029,6 +5548,12 @@ class H3DirectorApp:
             else:
                 missing_edit_specs.append(str(er))
 
+        if edit_refs and missing_edit_specs and bool(info.get("edit_refs_required")):
+            raise FileNotFoundError(
+                f"{ref_id}: Thiếu ảnh nguồn <Picture 1> ({', '.join(missing_edit_specs)}) "
+                "để chạy Edit Image. Hãy chuẩn bị ảnh First Frame trước."
+            )
+
         seed = random.randint(1, 2**48 - 1)
         client_id = uuid.uuid4().hex
         if edit_refs and len(resolved_edit_paths) == len(edit_refs):
@@ -5036,8 +5561,10 @@ class H3DirectorApp:
                 f"[{rt.profile_id}] Đang tạo ảnh '{ref_id}' bằng MiniMax H3 Image Edit..."
             )
             sub = f"h3_edit_refs/{project_id}"
+            crop_ar = aspect_ratio if bool(info.get("crop_to_aspect", False)) else None
             uploaded_paths = [
-                client.upload_image(ep, subfolder=sub) for ep in resolved_edit_paths
+                _upload_image_compat(client, ep, subfolder=sub, target_aspect_ratio=crop_ar)
+                for ep in resolved_edit_paths
             ]
             graph = build_image_edit_workflow(
                 prompt_text=gp,
@@ -5097,7 +5624,15 @@ class H3DirectorApp:
         project_id = str((script_snapshot.get("project") or {}).get("id") or "h3_project")
         aspect_ratio = script_snapshot["project"].get("aspect_ratio", "9:16")
         assets_map = script_snapshot["assets"]
-        jobs = [PoolJob(job_id=rid, payload=rid) for rid in ref_ids]
+        deps_map = build_asset_dependency_map(ref_ids, assets_map, self.assets_dir, project_id)
+        jobs = [
+            PoolJob(
+                job_id=rid,
+                payload=rid,
+                depends_on=deps_map.get(rid) or None,
+            )
+            for rid in ref_ids
+        ]
         total = len(jobs)
         done_cnt = {"n": 0}
         cnt_lock = threading.Lock()
@@ -5105,8 +5640,7 @@ class H3DirectorApp:
         def _run_asset_job(job: PoolJob, rt: ProfileRuntime) -> pathlib.Path | None:
             ref_id = str(job.payload)
             info = assets_map[ref_id]
-            fname = info.get("file") or f"{ref_id}.png"
-            dest = self.assets_dir / fname
+            dest = resolve_asset_dest_path(ref_id, info, self.assets_dir, project_id)
             return self._generate_asset_on_worker(
                 ref_id=ref_id,
                 info=info,
@@ -5191,7 +5725,8 @@ class H3DirectorApp:
     # ------------------------------------------------------------------
     def _default_post_output_path(self) -> pathlib.Path:
         pid = self._project_id()
-        suffix = "_vietsub_full.mp4" if self.var_post_burn_sub.get() else "_merged.mp4"
+        has_overlay = bool(self.var_post_burn_sub.get() or self.var_post_show_item_title.get())
+        suffix = "_vietsub_full.mp4" if has_overlay else "_merged.mp4"
         return self._project_output_dir() / f"{pid}{suffix}"
 
     def _current_subtitle_style(self) -> SubtitleStyle:
@@ -5242,6 +5777,7 @@ class H3DirectorApp:
             return
 
         shot_by_id = {sh["id"]: sh for sh in self.script_data.get("shots") or []}
+        choice_hook = str((self.script_data.get("project") or {}).get("choice_hook") or "").strip()
         if preserve_custom and self._post_clips:
             updated: list[ClipSpec] = []
             seen_ids: set[str] = set()
@@ -5256,6 +5792,7 @@ class H3DirectorApp:
                             subs=list(sh.get("subs") or []),
                             nominal_duration=float(sh.get("duration", 0)),
                             include=clip.include,
+                            header_text=choice_hook,
                         )
                     )
                     seen_ids.add(clip.clip_id)
@@ -5272,6 +5809,7 @@ class H3DirectorApp:
                             subs=list(sh.get("subs") or []),
                             nominal_duration=float(sh.get("duration", 0)),
                             include=True,
+                            header_text=choice_hook,
                         )
                     )
             self._post_clips = updated
@@ -5284,6 +5822,7 @@ class H3DirectorApp:
                     subs=list(sh.get("subs") or []),
                     nominal_duration=float(sh.get("duration", 0)),
                     include=True,
+                    header_text=choice_hook,
                 )
                 for sh in self.script_data.get("shots") or []
             ]
@@ -5613,10 +6152,30 @@ class H3DirectorApp:
         if not hasattr(self, "lbl_sub_preview"):
             return
         frame, sub_text = self._pick_preview_frame_and_text()
-        if self.var_post_burn_sub.get():
-            rendered = render_subtitle_on_image(frame, sub_text, self._current_subtitle_style())
-        else:
-            rendered = frame.convert("RGB")
+        style = self._current_subtitle_style()
+        rendered = frame.convert("RGB")
+
+        show_title = bool(self.var_post_show_item_title.get())
+        if show_title:
+            item_title = ""
+            item_header = ""
+            if hasattr(self, "tree_post_clips"):
+                sel = self.tree_post_clips.selection()
+                if sel and sel[0].isdigit():
+                    cidx = int(sel[0])
+                    if 0 <= cidx < len(self._post_clips):
+                        item_title = self._post_clips[cidx].title
+                        item_header = self._post_clips[cidx].header_text
+            if not item_title and self._post_clips:
+                item_title = self._post_clips[0].title
+                item_header = self._post_clips[0].header_text
+            if not item_title:
+                item_title = "Chai Nước Mắm Thủy Tinh"
+            rendered = render_item_title_on_image(rendered, item_title, style, header_text=item_header)
+
+        if self.var_post_burn_sub.get() and (self._post_subs or not show_title):
+            rendered = render_subtitle_on_image(rendered, sub_text, style)
+
         rendered.thumbnail((240, 280), Image.Resampling.LANCZOS)
         tk_img = ImageTk.PhotoImage(rendered)
         self._post_preview_tk_img = tk_img
@@ -5704,11 +6263,24 @@ class H3DirectorApp:
                 return
 
         burn_sub = bool(self.var_post_burn_sub.get())
+        show_item_title = bool(self.var_post_show_item_title.get())
+        try:
+            fade_out_sec = max(0.0, float(self.var_post_audio_fade_out.get() or 0.0))
+        except (TypeError, ValueError):
+            fade_out_sec = 0.0
+        proj_fade_in = 0.0
+        if self.script_data:
+            try:
+                proj_fade_in = max(0.0, float((self.script_data.get("project") or {}).get("audio_fade_in_sec") or 0.0))
+            except (TypeError, ValueError):
+                proj_fade_in = 0.0
+        fade_in_sec = proj_fade_in if proj_fade_in > 0.0 else (0.35 if fade_out_sec > 0.0 else 0.0)
         auto_srt = bool(self.var_post_auto_srt.get())
         out_raw = self.var_post_output_path.get().strip()
         out_mp4 = pathlib.Path(out_raw) if out_raw else self._default_post_output_path()
         srt_out = out_mp4.with_suffix(".srt") if auto_srt else None
         style = self._current_subtitle_style()
+        title_style = build_item_title_style(style)
         crf = self._current_post_crf()
 
         if self.var_post_sub_source.get() == "srt" or missing:
@@ -5722,10 +6294,15 @@ class H3DirectorApp:
         self.post_cancel_event.clear()
         self._set_post_running_ui(True)
         self._set_progress(0.0, "Đang chuẩn bị ghép video hậu kỳ...")
-        self.log(
-            f"[Hậu kỳ] Bắt đầu ghép {len(ready)} cảnh"
-            f" ({'gắn cứng VietSub' if (burn_sub and entries) else 'không gắn sub'}) -> {out_mp4}"
-        )
+        overlay_tags: list[str] = []
+        if burn_sub and entries:
+            overlay_tags.append("gắn cứng VietSub")
+        if show_item_title:
+            overlay_tags.append("hiện tên vật phẩm phía trên")
+        if fade_out_sec > 0.0:
+            overlay_tags.append(f"fade-out nhạc {fade_out_sec:g}s cuối mỗi cảnh")
+        overlay_note = " + ".join(overlay_tags) if overlay_tags else "không gắn sub"
+        self.log(f"[Hậu kỳ] Bắt đầu ghép {len(ready)} cảnh ({overlay_note}) -> {out_mp4}")
 
         def _worker() -> None:
             ok, msg = assemble_video_with_subtitles(
@@ -5734,7 +6311,11 @@ class H3DirectorApp:
                 burn_subtitles=burn_sub,
                 subtitle_entries=entries,
                 subtitle_style=style,
+                show_item_title=show_item_title,
+                item_title_style=title_style,
                 export_srt_path=srt_out,
+                clip_audio_fade_out_sec=fade_out_sec,
+                clip_audio_fade_in_sec=fade_in_sec,
                 crf=crf,
                 on_progress=self._set_progress,
                 cancel_event=self.post_cancel_event,
@@ -5912,12 +6493,16 @@ class H3DirectorApp:
 
         load_errors: list[tuple[pathlib.Path, str]] = []
         if not keep_live_status or self.batch_plan is None:
+            force_last = True if bool(self.var_batch_asmr_last_frame.get()) else None
+            rand_dur = (5.0, 10.0) if bool(self.var_batch_random_duration.get()) else None
             plan, load_errors = build_batch_plan(
                 self.batch_script_paths,
                 assets_dir=self.assets_dir,
                 outputs_dir=self.outputs_dir,
                 overwrite_done=bool(self.var_overwrite_done.get()),
                 include_missing_assets=True,
+                force_asmr_last_frame=force_last,
+                randomize_duration_range=rand_dur,
             )
             self.batch_plan = plan
         else:
@@ -5974,10 +6559,15 @@ class H3DirectorApp:
             "done": "✓ Đã tạo xong",
             "error": "✗ Lỗi",
             "missing_prompt": "⚠ Thiếu gen_prompt",
+            "missing_local": "📷 Thiếu ảnh chụp thật",
+            "waiting_local": "⏳ Chờ ảnh chụp thật",
             "skipped": "⏭ Bỏ qua",
         }
         for idx, task in enumerate(plan.asset_tasks):
-            method = "Edit Image" if task.edit_refs else "T2I (Text-to-Image)"
+            if task.source_mode == "local":
+                method = "Ảnh chụp thật (local)"
+            else:
+                method = "Edit Image" if task.edit_refs else "T2I (Text-to-Image)"
             if task.depends_on:
                 method += f" (sau {', '.join(task.depends_on[:2])})"
             st_lbl = asset_status_labels.get(task.status, task.status)
@@ -6032,12 +6622,16 @@ class H3DirectorApp:
         continue_on_error = bool(self.var_batch_continue_on_error.get())
         auto_merge = bool(self.var_batch_auto_merge.get())
 
+        force_last = True if bool(self.var_batch_asmr_last_frame.get()) else None
+        rand_dur = (5.0, 10.0) if bool(self.var_batch_random_duration.get()) else None
         plan, load_errors = build_batch_plan(
             self.batch_script_paths,
             assets_dir=self.assets_dir,
             outputs_dir=self.outputs_dir,
             overwrite_done=overwrite_done,
             include_missing_assets=True,
+            force_asmr_last_frame=force_last,
+            randomize_duration_range=rand_dur,
         )
         if load_errors:
             err_msg = "\n".join(f"• {p.name}: {err}" for p, err in load_errors[:6])
@@ -6069,14 +6663,19 @@ class H3DirectorApp:
         assets_to_gen = [t for t in plan.asset_tasks if t.can_generate] if auto_assets else []
         unprompted = [t for t in plan.asset_tasks if not t.can_generate]
         if auto_assets and unprompted:
-            miss_lines = [
-                f"• {t.ref_id} ({', '.join(t.script_names)})" for t in unprompted[:8]
-            ]
+            miss_lines = []
+            for t in unprompted[:8]:
+                tag = (
+                    "ảnh chụp thật"
+                    if t.status == "missing_local"
+                    else ("chờ ảnh chụp thật" if t.status == "waiting_local" else "thiếu gen_prompt")
+                )
+                miss_lines.append(f"• {t.ref_id} ({tag} — {', '.join(t.script_names)})")
             if len(unprompted) > 8:
                 miss_lines.append(f"... và {len(unprompted) - 8} ảnh khác.")
             cont = messagebox.askyesno(
-                "Thiếu gen_prompt cho một số ảnh",
-                "Các ảnh tham chiếu sau đang thiếu file và không có 'gen_prompt' để tự tạo:\n\n"
+                "Thiếu ảnh nguồn / gen_prompt",
+                "Các ảnh tham chiếu sau đang thiếu file đầu vào hoặc thiếu 'gen_prompt' để tự tạo:\n\n"
                 + "\n".join(miss_lines)
                 + "\n\nBạn vẫn muốn tiếp tục (các cảnh dùng ảnh thiếu sẽ báo lỗi nếu chưa có file)?",
             )
@@ -6102,6 +6701,7 @@ class H3DirectorApp:
 
         settings = self._current_render_settings()
         burn_sub = bool(self.var_post_burn_sub.get())
+        show_item_title = bool(self.var_batch_show_item_title.get())
         auto_srt = bool(self.var_post_auto_srt.get())
         sub_style = self._current_subtitle_style()
         post_crf = self._current_post_crf()
@@ -6114,6 +6714,7 @@ class H3DirectorApp:
             continue_on_error=continue_on_error,
             auto_merge=auto_merge,
             burn_sub=burn_sub,
+            show_item_title=show_item_title,
             auto_srt=auto_srt,
             sub_style=sub_style,
             post_crf=post_crf,
@@ -6128,6 +6729,7 @@ class H3DirectorApp:
         continue_on_error: bool,
         auto_merge: bool,
         burn_sub: bool,
+        show_item_title: bool,
         auto_srt: bool,
         sub_style: SubtitleStyle,
         post_crf: int,
@@ -6176,6 +6778,9 @@ class H3DirectorApp:
                             "file": task.file_spec,
                             "gen_prompt": task.gen_prompt,
                             "edit_refs": list(task.edit_refs),
+                            "source_mode": task.source_mode,
+                            "crop_to_aspect": task.crop_to_aspect,
+                            "edit_refs_required": task.edit_refs_required,
                         }
                         return self._generate_asset_on_worker(
                             ref_id=task.ref_id,
@@ -6268,63 +6873,58 @@ class H3DirectorApp:
                         self._schedule_refresh_batch_live()
 
                 # ------------------------------------------------------
-                # Phase 2: Auto-render videos script by script
+                # Phase 2: Cross-script global multi-GPU video rendering
+                # (No per-script idle barrier: idle GPUs immediately pick
+                # up shots from subsequent JSON files while earlier files
+                # finish their tail shots; completed scripts auto-merge
+                # immediately on a background CPU queue.)
                 # ------------------------------------------------------
                 if not aborted_after_assets:
                     total_scripts = len(plan.scripts)
-                    self.log(
-                        f"[Sản xuất hàng loạt] Bước 2/2: Bắt đầu render video cho {total_scripts} kịch bản..."
-                    )
-                    for s_order, item in enumerate(plan.scripts, start=1):
-                        if self.cancel_event.is_set():
-                            for rem in plan.scripts[s_order - 1 :]:
-                                if rem.status != "done":
-                                    rem.status = "stopped"
-                                    rem.status_detail = "Đã dừng"
-                            break
+                    if self.cancel_event.is_set():
+                        for rem in plan.scripts:
+                            if rem.status != "done":
+                                rem.status = "stopped"
+                                rem.status_detail = "Đã dừng"
+                        self._schedule_refresh_batch_live()
+                    else:
+                        ctx_lock = threading.Lock()
+                        state_by_pid: dict[
+                            str, tuple[dict[str, dict[str, Any]], threading.RLock]
+                        ] = {}
+                        script_contexts: dict[int, dict[str, Any]] = {}
+                        pending_by_script: dict[int, list[int]] = {}
 
-                        script_state = load_project_state(self.outputs_dir, item.project_id)
-                        pending_indices, done_cnt = compute_pending_shot_indices(
-                            item.data, script_state, overwrite_done=overwrite_done
-                        )
-                        item.done_shots = done_cnt
-                        item.pending_shot_indices = pending_indices
-
-                        if pending_indices:
-                            counts = self.pool.summary_counts()
-                            if (
-                                counts["ready"] == 0
-                                and counts["busy"] == 0
-                                and counts["connecting"] == 0
-                            ):
-                                no_gpu_msg = "Không còn phiên GPU nào hoạt động để xử lý tiếp."
-                                for rem in plan.scripts[s_order - 1 :]:
-                                    if rem.pending_shot_indices:
-                                        rem.status = "error"
-                                        rem.status_detail = no_gpu_msg
-                                        rem.rendered_failed += len(rem.pending_shot_indices)
-                                self.log(f"[Lỗi Sản xuất hàng loạt] {no_gpu_msg}")
-                                break
-
-                            item.status = "rendering"
+                        for s_idx, item in enumerate(plan.scripts):
+                            pid = item.project_id
+                            if pid not in state_by_pid:
+                                state_by_pid[pid] = (
+                                    load_project_state(self.outputs_dir, pid),
+                                    threading.RLock(),
+                                )
+                            script_state, script_lock = state_by_pid[pid]
+                            pending_indices, done_cnt = compute_pending_shot_indices(
+                                item.data, script_state, overwrite_done=overwrite_done
+                            )
+                            item.done_shots = done_cnt
+                            item.pending_shot_indices = pending_indices
                             item.rendered_ok = 0
                             item.rendered_failed = 0
-                            item.status_detail = f"0/{len(pending_indices)} cảnh"
-                            self._schedule_refresh_batch_live()
-                            self.log(
-                                f"[Sản xuất {s_order}/{total_scripts}] {item.path.name}: {len(pending_indices)} cảnh cần render..."
-                            )
+                            pending_by_script[s_idx] = pending_indices
 
-                            shot_jobs = build_shot_pool_jobs(item.data, pending_indices)
-                            script_lock = threading.RLock()
-                            output_dir = self.outputs_dir / item.project_id
-                            output_dir.mkdir(parents=True, exist_ok=True)
-                            script_total = len(shot_jobs)
+                            output_dir = self.outputs_dir / pid
+                            if pending_indices:
+                                output_dir.mkdir(parents=True, exist_ok=True)
+                                item.status = "pending"
+                                item.status_detail = f"Chờ GPU (0/{len(pending_indices)} cảnh)"
+                            else:
+                                item.status = "done"
+                                item.status_detail = "Đã xong từ trước"
 
                             def _save_item_state(
                                 _st: dict[str, dict[str, Any]] = script_state,
                                 _lk: threading.RLock = script_lock,
-                                _pid: str = item.project_id,
+                                _pid: str = pid,
                             ) -> None:
                                 with _lk:
                                     save_project_state(self.outputs_dir, _pid, _st)
@@ -6340,160 +6940,42 @@ class H3DirectorApp:
                                             }
                                         self.root.after(0, self.refresh_shots_tree)
 
-                            def _run_batch_shot(
-                                job: PoolJob,
-                                rt: ProfileRuntime,
-                                _item: BatchScriptItem = item,
-                                _st: dict[str, dict[str, Any]] = script_state,
-                                _lk: threading.RLock = script_lock,
-                                _out: pathlib.Path = output_dir,
-                                _save: Callable[[], None] = _save_item_state,
-                            ) -> pathlib.Path:
-                                idx_in_script = int(job.payload)
-                                sid = _item.data["shots"][idx_in_script]["id"]
+                            script_contexts[s_idx] = {
+                                "item": item,
+                                "order": s_idx + 1,
+                                "state": script_state,
+                                "lock": script_lock,
+                                "output_dir": output_dir,
+                                "save_fn": _save_item_state,
+                                "total_pending": len(pending_indices),
+                                "completed": 0,
+                                "failed": 0,
+                                "started": False,
+                                "merge_enqueued": False,
+                            }
 
-                                def _on_prog(val: int, max_v: int, _node: str) -> None:
-                                    if max_v > 0:
-                                        rt.current_task = f"{_item.project_id}:{sid} ({val}/{max_v})"
-                                        with work_lock:
-                                            cur = work_done["n"]
-                                        self._set_progress(
-                                            (cur / total_work) * 100.0,
-                                            f"[{s_order}/{total_scripts}] {_item.path.name} | {rt.profile_id}: {sid} {val}/{max_v}",
-                                        )
+                        self._schedule_refresh_batch_live()
 
-                                return self._render_shot_on_worker(
-                                    script_data=_item.data,
-                                    s_idx=idx_in_script,
-                                    render_state=_st,
-                                    state_lock=_lk,
-                                    output_dir=_out,
-                                    settings=settings,
-                                    force_new_seed=False,
-                                    rt=rt,
-                                    on_progress=_on_prog,
-                                    save_state_fn=_save,
-                                    on_running_ui=None,
-                                )
+                        # Background sequential CPU merge worker so GPUs never stall for PyAV post-processing
+                        merge_queue: queue.Queue[int | None] = queue.Queue()
+                        merge_thread: threading.Thread | None = None
 
-                            def _on_shot_done(
-                                job: PoolJob,
-                                rt: ProfileRuntime,
-                                dest_video: pathlib.Path,
-                                _item: BatchScriptItem = item,
-                                _st_tot: int = script_total,
-                            ) -> None:
-                                _item.rendered_ok += 1
-                                _item.done_shots += 1
-                                _item.status_detail = f"{_item.rendered_ok}/{_st_tot} cảnh xong"
-                                with work_lock:
-                                    work_done["n"] += 1
-                                    cur = work_done["n"]
-                                self._set_progress(
-                                    (cur / total_work) * 100.0,
-                                    f"[{s_order}/{total_scripts}] {_item.path.name}: {_item.rendered_ok}/{_st_tot} cảnh",
-                                )
-                                self.log(
-                                    f"[OK - {rt.profile_id}] {_item.path.name} / {job.job_id} -> {dest_video}"
-                                )
-                                self._schedule_refresh_batch_live()
-
-                            def _on_shot_requeue(
-                                job: PoolJob,
-                                rt: ProfileRuntime,
-                                exc: Exception,
-                                _item: BatchScriptItem = item,
-                                _st: dict[str, dict[str, Any]] = script_state,
-                                _lk: threading.RLock = script_lock,
-                                _save: Callable[[], None] = _save_item_state,
-                            ) -> None:
-                                with _lk:
-                                    s_entry = _st.setdefault(job.job_id, {"status": "pending"})
-                                    s_entry["status"] = "pending"
-                                    s_entry.pop("worker_id", None)
-                                    s_entry.pop("error", None)
-                                _save()
-                                self.log(
-                                    f"[Cảnh báo - {rt.profile_id}] Mất kết nối khi render {_item.path.name}/{job.job_id}: {exc} -> Đẩy lại sang GPU khác!"
-                                )
-
-                            def _on_shot_err(
-                                job: PoolJob,
-                                rt: ProfileRuntime | None,
-                                exc: Exception,
-                                _item: BatchScriptItem = item,
-                                _st: dict[str, dict[str, Any]] = script_state,
-                                _lk: threading.RLock = script_lock,
-                                _save: Callable[[], None] = _save_item_state,
-                            ) -> None:
-                                wname = rt.profile_id if rt else "pool"
-                                with _lk:
-                                    s_entry = _st.setdefault(job.job_id, {"status": "pending"})
-                                    s_entry["status"] = "error"
-                                    s_entry["error"] = str(exc)
-                                _save()
-                                _item.rendered_failed += 1
-                                self.log(f"[Lỗi - {wname}] {_item.path.name} / {job.job_id}: {exc}")
-                                self._schedule_refresh_batch_live()
-
-                            shot_summary = self.pool.run_batch_parallel(
-                                jobs=shot_jobs,
-                                run_fn=_run_batch_shot,
-                                cancel_event=self.cancel_event,
-                                on_job_done=_on_shot_done,
-                                on_job_error=_on_shot_err,
-                                on_job_requeue=_on_shot_requeue,
-                                on_worker_change=self._schedule_refresh_profiles,
-                            )
-
+                        def _merge_script_ctx(script_idx: int) -> None:
+                            ctx = script_contexts[script_idx]
+                            item: BatchScriptItem = ctx["item"]
                             if self.cancel_event.is_set():
-                                with script_lock:
-                                    for s_entry in script_state.values():
-                                        if s_entry.get("status") == "running":
-                                            s_entry["status"] = "pending"
-                                _save_item_state()
-                                item.status = "stopped"
-                                item.status_detail = "Đã dừng"
-                                for rem in plan.scripts[s_order:]:
-                                    if rem.status != "done":
-                                        rem.status = "stopped"
-                                        rem.status_detail = "Đã dừng"
-                                self._schedule_refresh_batch_live()
-                                break
-
-                            if shot_summary["failed"]:
-                                item.status = "error"
-                                item.status_detail = (
-                                    f"Xong {len(shot_summary['completed'])}, lỗi {len(shot_summary['failed'])}"
-                                )
-                                self._schedule_refresh_batch_live()
-                                if not continue_on_error:
-                                    for rem in plan.scripts[s_order:]:
-                                        if rem.status != "done":
-                                            rem.status = "stopped"
-                                            rem.status_detail = "Dừng do kịch bản trước lỗi"
-                                    self._schedule_refresh_batch_live()
-                                    break
-                                continue
-                            else:
-                                item.status = "done"
-                                item.status_detail = (
-                                    f"Xong {len(shot_summary['completed'])}/{script_total} cảnh"
-                                )
-                        else:
-                            item.status = "done"
-                            item.status_detail = "Đã xong từ trước"
-
-                        # Phase 2b: Optional post-process merge + VietSub
-                        if (
-                            auto_merge
-                            and item.status == "done"
-                            and not self.cancel_event.is_set()
-                        ):
+                                return
                             ready_clips: list[ClipSpec] = []
+                            item_choice_hook = str(
+                                (item.data.get("project") or {}).get("choice_hook") or ""
+                            ).strip()
+                            with ctx["lock"]:
+                                st_snapshot = {
+                                    k: dict(v) for k, v in ctx["state"].items()
+                                }
                             for sh in item.data.get("shots") or []:
                                 sid = sh["id"]
-                                out_f = str((script_state.get(sid) or {}).get("output_file") or "")
+                                out_f = str((st_snapshot.get(sid) or {}).get("output_file") or "")
                                 vp = (
                                     pathlib.Path(out_f)
                                     if out_f and pathlib.Path(out_f).is_file()
@@ -6508,41 +6990,369 @@ class H3DirectorApp:
                                             subs=list(sh.get("subs") or []),
                                             nominal_duration=float(sh.get("duration", 0)),
                                             include=True,
+                                            header_text=item_choice_hook,
                                         )
                                     )
-                            if ready_clips:
+                            if not ready_clips:
+                                with ctx_lock:
+                                    item.status = "done"
+                                    item.status_detail = (
+                                        "Đã xong từ trước"
+                                        if ctx["total_pending"] == 0
+                                        else f"Xong {ctx['completed']}/{ctx['total_pending']} cảnh"
+                                    )
+                                self._schedule_refresh_batch_live()
+                                return
+
+                            with ctx_lock:
                                 item.status = "merging"
                                 item.status_detail = f"Đang ghép {len(ready_clips)} cảnh..."
-                                self._schedule_refresh_batch_live()
-                                suffix = "_vietsub_full.mp4" if burn_sub else "_merged.mp4"
-                                out_mp4 = (
-                                    self.outputs_dir
-                                    / item.project_id
-                                    / f"{item.project_id}{suffix}"
+                            self._schedule_refresh_batch_live()
+
+                            eff_show_title = bool(
+                                show_item_title
+                                or (item.data.get("project") or {}).get("show_item_title", False)
+                            )
+                            proj_meta = item.data.get("project") or {}
+                            try:
+                                eff_fade_out = max(
+                                    0.0, float(proj_meta.get("audio_fade_out_sec") or 0.0)
                                 )
-                                srt_out = out_mp4.with_suffix(".srt") if auto_srt else None
-                                entries, _ = build_timeline_subtitles(
-                                    ready_clips, use_actual_duration=True
+                            except (TypeError, ValueError):
+                                eff_fade_out = 0.0
+                            try:
+                                eff_fade_in = max(
+                                    0.0, float(proj_meta.get("audio_fade_in_sec") or 0.0)
                                 )
-                                ok_m, msg_m = assemble_video_with_subtitles(
-                                    ready_clips,
-                                    out_mp4,
-                                    burn_subtitles=burn_sub,
-                                    subtitle_entries=entries,
-                                    subtitle_style=sub_style,
-                                    export_srt_path=srt_out,
-                                    crf=post_crf,
-                                    cancel_event=self.cancel_event,
-                                )
-                                if ok_m:
+                            except (TypeError, ValueError):
+                                eff_fade_in = 0.0
+                            if eff_fade_out > 0.0 and eff_fade_in <= 0.0:
+                                eff_fade_in = 0.35
+                            suffix = (
+                                "_vietsub_full.mp4"
+                                if (burn_sub or eff_show_title)
+                                else "_merged.mp4"
+                            )
+                            out_mp4 = (
+                                self.outputs_dir
+                                / item.project_id
+                                / f"{item.project_id}{suffix}"
+                            )
+                            srt_out = out_mp4.with_suffix(".srt") if auto_srt else None
+                            entries, _ = build_timeline_subtitles(
+                                ready_clips, use_actual_duration=True
+                            )
+                            ok_m, msg_m = assemble_video_with_subtitles(
+                                ready_clips,
+                                out_mp4,
+                                burn_subtitles=burn_sub,
+                                subtitle_entries=entries,
+                                subtitle_style=sub_style,
+                                show_item_title=eff_show_title,
+                                item_title_style=build_item_title_style(sub_style),
+                                export_srt_path=srt_out,
+                                clip_audio_fade_out_sec=eff_fade_out,
+                                clip_audio_fade_in_sec=eff_fade_in,
+                                crf=post_crf,
+                                cancel_event=self.cancel_event,
+                            )
+                            if ok_m:
+                                with ctx_lock:
                                     item.merged_output = out_mp4
                                     item.status = "done"
                                     item.status_detail = f"Đã ghép: {out_mp4.name}"
-                                    self.log(f"[Hậu kỳ - {item.path.name}] {msg_m}")
-                                elif not self.cancel_event.is_set():
+                                self.log(f"[Hậu kỳ - {item.path.name}] {msg_m}")
+                            elif not self.cancel_event.is_set():
+                                with ctx_lock:
                                     item.status = "error"
                                     item.status_detail = f"Lỗi ghép: {msg_m}"
-                                    self.log(f"[Lỗi hậu kỳ - {item.path.name}] {msg_m}")
+                                self.log(f"[Lỗi hậu kỳ - {item.path.name}] {msg_m}")
+                            self._schedule_refresh_batch_live()
+
+                        def _merge_worker() -> None:
+                            while True:
+                                s_idx_item = merge_queue.get()
+                                try:
+                                    if s_idx_item is None:
+                                        return
+                                    if self.cancel_event.is_set():
+                                        continue
+                                    _merge_script_ctx(s_idx_item)
+                                finally:
+                                    merge_queue.task_done()
+
+                        if auto_merge:
+                            merge_thread = threading.Thread(
+                                target=_merge_worker, daemon=True
+                            )
+                            merge_thread.start()
+                            for s_idx, ctx in script_contexts.items():
+                                if ctx["total_pending"] == 0 and not self.cancel_event.is_set():
+                                    with ctx_lock:
+                                        ctx["merge_enqueued"] = True
+                                        ctx["item"].status = "merging"
+                                        ctx["item"].status_detail = "Chờ ghép video..."
+                                    merge_queue.put(s_idx)
+
+                        try:
+                            all_shot_jobs = build_cross_script_shot_pool_jobs(
+                                plan.scripts,
+                                pending_by_script,
+                                outputs_dir=self.outputs_dir,
+                            )
+                            if all_shot_jobs:
+                                counts = self.pool.summary_counts()
+                                if (
+                                    counts["ready"] == 0
+                                    and counts["busy"] == 0
+                                    and counts["connecting"] == 0
+                                ):
+                                    no_gpu_msg = (
+                                        "Không còn phiên GPU nào hoạt động để xử lý tiếp."
+                                    )
+                                    for ctx in script_contexts.values():
+                                        if ctx["total_pending"] > 0:
+                                            ctx["item"].status = "error"
+                                            ctx["item"].status_detail = no_gpu_msg
+                                            ctx["item"].rendered_failed += ctx["total_pending"]
+                                            ctx["failed"] += ctx["total_pending"]
+                                    self.log(f"[Lỗi Sản xuất hàng loạt] {no_gpu_msg}")
+                                else:
+                                    active_scripts = sum(
+                                        1
+                                        for c in script_contexts.values()
+                                        if c["total_pending"] > 0
+                                    )
+                                    active_gpus = counts["ready"] + counts["busy"]
+                                    self.log(
+                                        f"[Sản xuất hàng loạt] Bước 2/2: Đẩy toàn bộ {len(all_shot_jobs)} cảnh của "
+                                        f"{active_scripts}/{total_scripts} kịch bản vào hàng đợi đa GPU xuyên file "
+                                        f"({active_gpus} GPU — không chờ hết file mới chạy file kế)..."
+                                    )
+
+                                    def _on_shot_start(
+                                        job: PoolJob, rt: ProfileRuntime
+                                    ) -> None:
+                                        payload: BatchShotJob = job.payload
+                                        ctx = script_contexts[payload.script_idx]
+                                        item = ctx["item"]
+                                        first_start = False
+                                        with ctx_lock:
+                                            if not ctx["started"]:
+                                                ctx["started"] = True
+                                                item.status = "rendering"
+                                                item.status_detail = (
+                                                    f"0/{ctx['total_pending']} cảnh"
+                                                )
+                                                first_start = True
+                                        if first_start:
+                                            self.log(
+                                                f"[Sản xuất {ctx['order']}/{total_scripts}] "
+                                                f"{item.path.name}: bắt đầu render "
+                                                f"({ctx['total_pending']} cảnh) trên {rt.profile_id}..."
+                                            )
+                                        self._schedule_refresh_batch_live()
+
+                                    def _run_batch_shot(
+                                        job: PoolJob, rt: ProfileRuntime
+                                    ) -> pathlib.Path:
+                                        payload: BatchShotJob = job.payload
+                                        ctx = script_contexts[payload.script_idx]
+                                        item = ctx["item"]
+                                        sid = payload.shot_id
+                                        s_order = ctx["order"]
+
+                                        def _on_prog(
+                                            val: int, max_v: int, _node: str
+                                        ) -> None:
+                                            if max_v > 0:
+                                                rt.current_task = (
+                                                    f"{item.project_id}:{sid} ({val}/{max_v})"
+                                                )
+                                                with work_lock:
+                                                    cur = work_done["n"]
+                                                self._set_progress(
+                                                    (cur / total_work) * 100.0,
+                                                    f"[{s_order}/{total_scripts}] {item.path.name} | {rt.profile_id}: {sid} {val}/{max_v}",
+                                                )
+
+                                        return self._render_shot_on_worker(
+                                            script_data=item.data,
+                                            s_idx=payload.shot_idx,
+                                            render_state=ctx["state"],
+                                            state_lock=ctx["lock"],
+                                            output_dir=ctx["output_dir"],
+                                            settings=settings,
+                                            force_new_seed=False,
+                                            rt=rt,
+                                            on_progress=_on_prog,
+                                            save_state_fn=ctx["save_fn"],
+                                            on_running_ui=None,
+                                        )
+
+                                    def _on_shot_done(
+                                        job: PoolJob,
+                                        rt: ProfileRuntime,
+                                        dest_video: pathlib.Path,
+                                    ) -> None:
+                                        payload: BatchShotJob = job.payload
+                                        ctx = script_contexts[payload.script_idx]
+                                        item = ctx["item"]
+                                        s_order = ctx["order"]
+                                        st_tot = ctx["total_pending"]
+                                        trigger_merge = False
+                                        with ctx_lock:
+                                            item.rendered_ok += 1
+                                            item.done_shots += 1
+                                            ctx["completed"] += 1
+                                            ok_cnt = ctx["completed"]
+                                            fail_cnt = ctx["failed"]
+                                            if ok_cnt + fail_cnt >= st_tot:
+                                                if fail_cnt > 0:
+                                                    item.status = "error"
+                                                    item.status_detail = (
+                                                        f"Xong {ok_cnt}, lỗi {fail_cnt}"
+                                                    )
+                                                elif (
+                                                    auto_merge
+                                                    and not self.cancel_event.is_set()
+                                                    and not ctx["merge_enqueued"]
+                                                ):
+                                                    ctx["merge_enqueued"] = True
+                                                    item.status = "merging"
+                                                    item.status_detail = "Chờ ghép video..."
+                                                    trigger_merge = True
+                                                else:
+                                                    item.status = "done"
+                                                    item.status_detail = (
+                                                        f"Xong {ok_cnt}/{st_tot} cảnh"
+                                                    )
+                                            else:
+                                                item.status_detail = (
+                                                    f"{ok_cnt}/{st_tot} cảnh xong"
+                                                )
+
+                                        with work_lock:
+                                            work_done["n"] += 1
+                                            cur = work_done["n"]
+                                        self._set_progress(
+                                            (cur / total_work) * 100.0,
+                                            f"[{s_order}/{total_scripts}] {item.path.name}: {ok_cnt}/{st_tot} cảnh",
+                                        )
+                                        self.log(
+                                            f"[OK - {rt.profile_id}] {item.path.name} / {payload.shot_id} -> {dest_video}"
+                                        )
+                                        if trigger_merge:
+                                            merge_queue.put(payload.script_idx)
+                                        self._schedule_refresh_batch_live()
+
+                                    def _on_shot_requeue(
+                                        job: PoolJob,
+                                        rt: ProfileRuntime,
+                                        exc: Exception,
+                                    ) -> None:
+                                        payload: BatchShotJob = job.payload
+                                        ctx = script_contexts[payload.script_idx]
+                                        item = ctx["item"]
+                                        with ctx["lock"]:
+                                            s_entry = ctx["state"].setdefault(
+                                                payload.shot_id, {"status": "pending"}
+                                            )
+                                            s_entry["status"] = "pending"
+                                            s_entry.pop("worker_id", None)
+                                            s_entry.pop("error", None)
+                                        ctx["save_fn"]()
+                                        self.log(
+                                            f"[Cảnh báo - {rt.profile_id}] Mất kết nối khi render {item.path.name}/{payload.shot_id}: {exc} -> Đẩy lại sang GPU khác!"
+                                        )
+
+                                    def _on_shot_err(
+                                        job: PoolJob,
+                                        rt: ProfileRuntime | None,
+                                        exc: Exception,
+                                    ) -> None:
+                                        payload: BatchShotJob = job.payload
+                                        ctx = script_contexts[payload.script_idx]
+                                        item = ctx["item"]
+                                        wname = rt.profile_id if rt else "pool"
+                                        with ctx["lock"]:
+                                            s_entry = ctx["state"].setdefault(
+                                                payload.shot_id, {"status": "pending"}
+                                            )
+                                            s_entry["status"] = "error"
+                                            s_entry["error"] = str(exc)
+                                        ctx["save_fn"]()
+                                        with ctx_lock:
+                                            item.rendered_failed += 1
+                                            ctx["failed"] += 1
+                                            if (
+                                                ctx["completed"] + ctx["failed"]
+                                                >= ctx["total_pending"]
+                                            ):
+                                                item.status = "error"
+                                                item.status_detail = (
+                                                    f"Xong {ctx['completed']}, lỗi {ctx['failed']}"
+                                                )
+                                        self.log(
+                                            f"[Lỗi - {wname}] {item.path.name} / {payload.shot_id}: {exc}"
+                                        )
+                                        self._schedule_refresh_batch_live()
+
+                                    self.pool.run_batch_parallel(
+                                        jobs=all_shot_jobs,
+                                        run_fn=_run_batch_shot,
+                                        cancel_event=self.cancel_event,
+                                        on_job_start=_on_shot_start,
+                                        on_job_done=_on_shot_done,
+                                        on_job_error=_on_shot_err,
+                                        on_job_requeue=_on_shot_requeue,
+                                        on_worker_change=self._schedule_refresh_profiles,
+                                        stop_on_error=not continue_on_error,
+                                    )
+                            else:
+                                self.log(
+                                    f"[Sản xuất hàng loạt] Bước 2/2: Tất cả {total_scripts} kịch bản đã render xong từ trước."
+                                )
+                        finally:
+                            if merge_thread is not None:
+                                merge_queue.put(None)
+                                merge_thread.join()
+
+                        # Final status sweep after both GPU pool and background merge queue have drained
+                        if self.cancel_event.is_set():
+                            for ctx in script_contexts.values():
+                                with ctx["lock"]:
+                                    changed_st = False
+                                    for s_entry in ctx["state"].values():
+                                        if s_entry.get("status") == "running":
+                                            s_entry["status"] = "pending"
+                                            changed_st = True
+                                if changed_st:
+                                    ctx["save_fn"]()
+                                if ctx["item"].status != "done":
+                                    ctx["item"].status = "stopped"
+                                    ctx["item"].status_detail = "Đã dừng"
+                        else:
+                            for ctx in script_contexts.values():
+                                item = ctx["item"]
+                                if ctx["failed"] > 0:
+                                    item.status = "error"
+                                    item.status_detail = (
+                                        f"Xong {ctx['completed']}, lỗi {ctx['failed']}"
+                                    )
+                                elif (
+                                    ctx["total_pending"] > 0
+                                    and ctx["completed"] < ctx["total_pending"]
+                                ):
+                                    item.status = "stopped"
+                                    item.status_detail = "Dừng do kịch bản trước lỗi"
+                                elif item.status not in ("done", "error"):
+                                    item.status = "done"
+                                    item.status_detail = (
+                                        "Đã xong từ trước"
+                                        if ctx["total_pending"] == 0
+                                        else f"Xong {ctx['completed']}/{ctx['total_pending']} cảnh"
+                                    )
                         self._schedule_refresh_batch_live()
 
                 # ------------------------------------------------------

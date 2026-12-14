@@ -17,6 +17,8 @@ import requests
 import websocket
 from PIL import Image, ImageOps
 
+from .schema import compute_resolution
+
 
 class ComfyConnectionLostError(ConnectionError):
     """ComfyUI was unreachable for too many consecutive status polls."""
@@ -83,6 +85,51 @@ def _pick_first(options: list[str], preferred_substrs: list[str], fallback: str 
             if sub_low in opt.lower():
                 return opt
     return fallback
+
+
+def _parse_aspect_ratio(aspect_ratio: str) -> tuple[float, float]:
+    parts = str(aspect_ratio or "9:16").strip().split(":")
+    try:
+        rw = float(parts[0])
+        rh = float(parts[1]) if len(parts) > 1 else 1.0
+        if rw <= 0 or rh <= 0:
+            return (9.0, 16.0)
+        return (rw, rh)
+    except Exception:
+        return (9.0, 16.0)
+
+
+def _normalize_image_for_aspect(
+    img: Image.Image, target_aspect_ratio: str, max_megapixels: float = 4.0
+) -> Image.Image:
+    """Center-crop and cap an RGB image to `target_aspect_ratio` (multiples of 32, <= `max_megapixels`)."""
+    rw, rh = _parse_aspect_ratio(target_aspect_ratio)
+    tgt_r = rw / rh
+    max_w, max_h = compute_resolution(target_aspect_ratio, megapixels=max_megapixels, multiple=32)
+
+    w, h = img.size
+    if w <= 0 or h <= 0:
+        return img
+
+    if (w / float(h)) > tgt_r:
+        crop_h = h
+        crop_w = max(1, int(round(h * tgt_r)))
+    else:
+        crop_w = w
+        crop_h = max(1, int(round(w / tgt_r)))
+
+    if crop_w > max_w or crop_h > max_h:
+        out_size = (max_w, max_h)
+    else:
+        out_w = max(256, (crop_w // 32) * 32)
+        out_h = max(256, int(round((out_w / tgt_r) / 32.0)) * 32)
+        if out_w > max_w or out_h > max_h:
+            out_w, out_h = max_w, max_h
+        out_size = (out_w, out_h)
+
+    if img.size != out_size:
+        return ImageOps.fit(img, out_size, method=Image.Resampling.LANCZOS, centering=(0.5, 0.5))
+    return img
 
 
 class ComfyClient:
@@ -272,17 +319,30 @@ class ComfyClient:
         return caps
 
     def upload_image(
-        self, local_path: pathlib.Path, subfolder: str, force: bool = False
+        self,
+        local_path: pathlib.Path,
+        subfolder: str,
+        force: bool = False,
+        target_aspect_ratio: str | None = None,
+        max_megapixels: float = 4.0,
     ) -> str:
-        """Normalize an image to RGB PNG (fixing EXIF rotation) and upload with MD5 deduplication."""
+        """Normalize an image to RGB PNG (EXIF rotation + optional aspect crop) and upload with MD5 deduplication."""
         with Image.open(local_path) as img:
             fixed = ImageOps.exif_transpose(img).convert("RGB")
+            if target_aspect_ratio:
+                fixed = _normalize_image_for_aspect(
+                    fixed, target_aspect_ratio, max_megapixels=max_megapixels
+                )
             buf = io.BytesIO()
             fixed.save(buf, format="PNG")
             png_bytes = buf.getvalue()
 
         digest = hashlib.md5(png_bytes).hexdigest()
-        target_name = f"{local_path.stem}.png"
+        if target_aspect_ratio:
+            safe_ratio = re.sub(r"[^a-zA-Z0-9]+", "x", str(target_aspect_ratio).strip()).strip("x") or "ar"
+            target_name = f"{local_path.stem}_ar{safe_ratio}.png"
+        else:
+            target_name = f"{local_path.stem}.png"
         cache_key = (subfolder, target_name)
 
         with self._lock:
