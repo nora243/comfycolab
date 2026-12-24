@@ -1,0 +1,669 @@
+{
+  "version": 1,
+  "platforms": [
+    "tiktok",
+    "youtube",
+    "facebook"
+  ],
+  "profiles": {
+    "tiktok": "hunterhearshort@gmail.com",
+    "youtube": "hoangson.hut@gmail.com",
+    "facebook": "giadungeur@gmail.com"
+  },
+  "pacing": {
+    "preset": "natural",
+    "delayBetweenVideosSec": [
+      180,
+      420
+    ],
+    "typingDelayMs": [
+      45,
+      130
+    ],
+    "actionDelayMs": [
+      900,
+      2600
+    ],
+    "reviewBeforePostSec": [
+      4,
+      10
+    ],
+    "longBreakEvery": 4,
+    "longBreakSec": [
+      600,
+      1200
+    ],
+    "activeWindow": {
+      "enabled": false,
+      "start": "08:00",
+      "end": "23:00"
+    }
+  },
+  "tiktokSchedule": {
+    "enabled": true,
+    "maxPerDay": 4,
+    "slots": [
+      "08:00",
+      "12:00",
+      "16:00",
+      "20:00"
+    ],
+    "startDate": null
+  },
+  "youtubeSchedule": {
+    "enabled": true,
+    "maxPerDay": 6,
+    "slots": [
+      "08:00",
+      "11:00",
+      "14:00",
+      "17:00",
+      "20:00",
+      "23:00"
+    ],
+    "startDate": null
+  },
+  "facebookSchedule": {
+    "enabled": true,
+    "maxPerDay": 6,
+    "slots": [
+      "08:00",
+      "11:00",
+      "14:00",
+      "17:00",
+      "20:00",
+      "23:00"
+    ],
+    "startDate": null
+  },
+  "defaults": {
+    "publishMode": "post",
+    "visibility": "public",
+    "allowComment": true,
+    "allowReuse": true,
+    "aiGenerated": true,
+    "discloseContent": false,
+    "waitForChecks": true,
+    "maxChecksWaitSec": 90,
+    "hashtags": [
+      "nghekhongcothat",
+      "pov",
+      "congviecla",
+      "xuhuong",
+      "shorts"
+    ],
+    "youtube": {
+      "madeForKids": false,
+      "alteredContent": true,
+      "autoAddShortsTag": true,
+      "tags": [
+        "nghề không có thật",
+        "công việc siêu thực",
+        "pov sinh tồn",
+        "shorts việt nam"
+      ]
+    },
+    "facebook": {
+      "reel": true,
+      "pageName": "Xưởng Gấu Bông",
+      "assetId": "392477331111007"
+    }
+  },
+  "videos": [
+    {
+      "id": "nghe-30",
+      "videoPath": "E:\\Tools\\ComfyColab\\outputs\\nghe_30_bao_tri_cay_thong_noel_120m\\nghe_30_bao_tri_cay_thong_noel_120m_dub_nosub.mp4",
+      "title": "Tập 30: Leo Bảo Trì Cây Thông Noel 120m Đêm 24/12 Lương 150 Triệu",
+      "description": "Leo khung thép bảo trì cây thông Noel khổng lồ cao 120m đêm 24/12 lương 150 triệu/mùa — sát 00:00 gió giật bung nhánh đèn, tủ nguồn xẹt lửa sắp tối om cả quảng trường! Bạn có dám nhận kèo này không?",
+      "hashtags": [
+        "giangsinh",
+        "noel",
+        "caythongnoel"
+      ],
+      "platforms": [
+        "tiktok",
+        "youtube",
+        "facebook"
+      ],
+      "publishMode": "post",
+      "visibility": "public",
+      "aiGenerated": true,
+      "tiktok": {},
+      "youtube": {
+        "tags": [
+          "cây thông noel 120m",
+          "giáng sinh",
+          "bảo trì đèn noel",
+          "nghề lương 150 triệu"
+        ]
+      },
+      "facebook": {
+        "reel": true,
+        "tags": [
+          "cây thông noel 120m",
+          "giáng sinh",
+          "bảo trì đèn noel",
+          "nghề lương 150 triệu"
+        ]
+      }
+    },
+    {
+      "id": "nghe-31",
+      "videoPath": "E:\\Tools\\ComfyColab\\outputs\\nghe_31_shipper_ong_gia_noel_du_day_tang_40\\nghe_31_shipper_ong_gia_noel_du_day_tang_40_dub_nosub.mp4",
+      "title": "Tập 31: Shipper Ông Già Noel Đu Dây Tầng 40 Giao Quà Lương 120 Triệu",
+      "description": "Gói giao quà VIP né kẹt thang máy đêm 24/12: mặc đồ Ông già Noel đu dây tầng 40 xuống tận ban công cho bé tin thật! Đang treo lơ lửng gió tạt bung hộp quà suýt rớt mất tháng lương — anh em dám đu không?",
+      "hashtags": [
+        "onggianoel",
+        "giangsinh",
+        "shipper"
+      ],
+      "platforms": [
+        "tiktok",
+        "youtube",
+        "facebook"
+      ],
+      "publishMode": "post",
+      "visibility": "public",
+      "aiGenerated": true,
+      "tiktok": {},
+      "youtube": {
+        "tags": [
+          "shipper ông già noel",
+          "đu dây tầng 40",
+          "giao quà giáng sinh",
+          "nghề lương 120 triệu"
+        ]
+      },
+      "facebook": {
+        "reel": true,
+        "tags": [
+          "shipper ông già noel",
+          "đu dây tầng 40",
+          "giao quà giáng sinh",
+          "nghề lương 120 triệu"
+        ]
+      }
+    },
+    {
+      "id": "nghe-32",
+      "videoPath": "E:\\Tools\\ComfyColab\\outputs\\nghe_32_truc_sa_lan_phao_hoa_giao_thua\\nghe_32_truc_sa_lan_phao_hoa_giao_thua_dub_nosub.mp4",
+      "title": "Tập 32: Trực Sà Lan 10.000 Quả Pháo Hoa Đêm 30 Tết Lương 180 Triệu",
+      "description": "Trực đêm 30 Tết mưa phùn gió bấc trên sà lan 10.000 quả pháo hoa giữa sông lương 180 triệu — sát giờ G sóng lớn dội ướt tủ kích nổ báo đỏ rực! Còn 3 phút liệu có kịp rút lên ca-nô?",
+      "hashtags": [
+        "phaohoagiaothua",
+        "tetnguyendan",
+        "dem30tet"
+      ],
+      "platforms": [
+        "tiktok",
+        "youtube",
+        "facebook"
+      ],
+      "publishMode": "post",
+      "visibility": "public",
+      "aiGenerated": true,
+      "tiktok": {},
+      "youtube": {
+        "tags": [
+          "pháo hoa giao thừa",
+          "trực sà lan pháo hoa",
+          "đêm 30 tết",
+          "nghề lương 180 triệu"
+        ]
+      },
+      "facebook": {
+        "reel": true,
+        "tags": [
+          "pháo hoa giao thừa",
+          "trực sà lan pháo hoa",
+          "đêm 30 tết",
+          "nghề lương 180 triệu"
+        ]
+      }
+    },
+    {
+      "id": "nghe-33",
+      "videoPath": "E:\\Tools\\ComfyColab\\outputs\\nghe_33_truc_lo_luoc_banh_chung_3000_chiec\\nghe_33_truc_lo_luoc_banh_chung_3000_chiec_dub_nosub.mp4",
+      "title": "Tập 33: Trực Lò Luộc Nồi Bánh Chưng 3.000 Chiếc Lương 110 Triệu",
+      "description": "Canh nồi bánh chưng đồng khổng lồ rộng 4m luộc 3.000 chiếc suốt 48 tiếng đêm 29 Tết lương 110 triệu — 3h sáng lửa bùng quá áp xì cột hơi mù mịt, mực nước tụt vạch đỏ suýt mất thưởng Tết cả xưởng!",
+      "hashtags": [
+        "banhchung",
+        "tetvietnam",
+        "luocbanhchung"
+      ],
+      "platforms": [
+        "tiktok",
+        "youtube",
+        "facebook"
+      ],
+      "publishMode": "post",
+      "visibility": "public",
+      "aiGenerated": true,
+      "tiktok": {},
+      "youtube": {
+        "tags": [
+          "nồi bánh chưng khổng lồ",
+          "luộc bánh chưng tết",
+          "đêm 29 tết",
+          "nghề lương 110 triệu"
+        ]
+      },
+      "facebook": {
+        "reel": true,
+        "tags": [
+          "nồi bánh chưng khổng lồ",
+          "luộc bánh chưng tết",
+          "đêm 29 tết",
+          "nghề lương 110 triệu"
+        ]
+      }
+    },
+    {
+      "id": "nghe-34",
+      "videoPath": "E:\\Tools\\ComfyColab\\outputs\\nghe_34_ho_tong_cay_mai_co_thu_8_ty\\nghe_34_ho_tong_cay_mai_co_thu_8_ty_dub_nosub.mp4",
+      "title": "Tập 34: Hộ Tống Cây Mai Cổ Thụ 8 Tỷ Vượt Đèo Đêm 28 Tết Lương 140 Triệu",
+      "description": "Đứng trên thùng xe hộ tống cây mai vàng 200 tuổi giá 8 tỷ vượt đèo đêm 28 Tết — nội quy rụng một nụ trừ 2 triệu! Vào cua mưa trơn phanh gấp bung chốt tăng-đơ, anh em có dám đi chuyến này không?",
+      "hashtags": [
+        "maivang",
+        "chohoatet",
+        "tetnguyendan"
+      ],
+      "platforms": [
+        "tiktok",
+        "youtube",
+        "facebook"
+      ],
+      "publishMode": "post",
+      "visibility": "public",
+      "aiGenerated": true,
+      "tiktok": {},
+      "youtube": {
+        "tags": [
+          "cây mai cổ thụ 8 tỷ",
+          "chợ hoa tết",
+          "chở mai vượt đèo",
+          "nghề lương 140 triệu"
+        ]
+      },
+      "facebook": {
+        "reel": true,
+        "tags": [
+          "cây mai cổ thụ 8 tỷ",
+          "chợ hoa tết",
+          "chở mai vượt đèo",
+          "nghề lương 140 triệu"
+        ]
+      }
+    },
+    {
+      "id": "nghe-35",
+      "videoPath": "E:\\Tools\\ComfyColab\\outputs\\nghe_35_van_hanh_may_phun_tuyet_pho_di_bo\\nghe_35_van_hanh_may_phun_tuyet_pho_di_bo_dub_nosub.mp4",
+      "title": "Tập 35: Trực Dàn 20 Pháo Phun Tuyết Phố Đi Bộ Đêm Noel Lương 130 Triệu",
+      "description": "Trực mái vòm cao 30m vận hành dàn 20 pháo phun tuyết phủ trắng phố đi bộ đêm 24/12 lương 130 triệu — đầu phun đóng đá tắc nghẽn xịt bọt lạnh trắng xóa vào mặt! Kèo này bạn trực nổi không?",
+      "hashtags": [
+        "phuntuyet",
+        "giangsinh",
+        "phodibo"
+      ],
+      "platforms": [
+        "tiktok",
+        "youtube",
+        "facebook"
+      ],
+      "publishMode": "post",
+      "visibility": "public",
+      "aiGenerated": true,
+      "tiktok": {},
+      "youtube": {
+        "tags": [
+          "pháo phun tuyết noel",
+          "phố đi bộ giáng sinh",
+          "tuyết nhân tạo",
+          "nghề lương 130 triệu"
+        ]
+      },
+      "facebook": {
+        "reel": true,
+        "tags": [
+          "pháo phun tuyết noel",
+          "phố đi bộ giáng sinh",
+          "tuyết nhân tạo",
+          "nghề lương 130 triệu"
+        ]
+      }
+    },
+    {
+      "id": "nghe-36",
+      "videoPath": "E:\\Tools\\ComfyColab\\outputs\\nghe_36_giao_ga_tay_quay_nong_xuyen_ket_xe_noel\\nghe_36_giao_ga_tay_quay_nong_xuyen_ket_xe_noel_dub_nosub.mp4",
+      "title": "Tập 36: Shipper Mô-tô Lò Nhiệt Giao Gà Tây 15kg Đêm Noel Lương 100 Triệu",
+      "description": "Ngoài đại lộ kẹt xe đỏ rực đêm 24/12, chỉ có mô-tô gắn thùng lò giữ nhiệt luồn hẻm tắt mới giao kịp mâm gà tây quay 15kg nóng giòn! Gặp xe đẩy chắn ngang dốc cầu trơn ướt, pha lách khe hẹp quá gắt!",
+      "hashtags": [
+        "shipper",
+        "gatayquay",
+        "ketxenoel"
+      ],
+      "platforms": [
+        "tiktok",
+        "youtube",
+        "facebook"
+      ],
+      "publishMode": "post",
+      "visibility": "public",
+      "aiGenerated": true,
+      "tiktok": {},
+      "youtube": {
+        "tags": [
+          "shipper đêm noel",
+          "gà tây quay 15kg",
+          "xuyên kẹt xe giáng sinh",
+          "nghề lương 100 triệu"
+        ]
+      },
+      "facebook": {
+        "reel": true,
+        "tags": [
+          "shipper đêm noel",
+          "gà tây quay 15kg",
+          "xuyên kẹt xe giáng sinh",
+          "nghề lương 100 triệu"
+        ]
+      }
+    },
+    {
+      "id": "nghe-37",
+      "videoPath": "E:\\Tools\\ComfyColab\\outputs\\nghe_37_sua_linh_vat_duong_hoa_15m\\nghe_37_sua_linh_vat_duong_hoa_15m_dub_nosub.mp4",
+      "title": "Tập 37: Leo Giàn Giáo 15m Sửa Linh Vật Đường Hoa Đêm 28 Lương 130 Triệu",
+      "description": "Thức trắng đêm 28 Tết leo giàn giáo 15m phun sơn vàng kim và chỉnh góc mắt linh vật đường hoa để sáng mai không thành ảnh chế meme! Gió đêm quất bung khung mắt LED nặng trĩu — thót tim cực độ!",
+      "hashtags": [
+        "linhvattet",
+        "duonghoa",
+        "tetvietnam"
+      ],
+      "platforms": [
+        "tiktok",
+        "youtube",
+        "facebook"
+      ],
+      "publishMode": "post",
+      "visibility": "public",
+      "aiGenerated": true,
+      "tiktok": {},
+      "youtube": {
+        "tags": [
+          "linh vật đường hoa",
+          "đường hoa tết",
+          "sửa tượng linh vật",
+          "nghề lương 130 triệu"
+        ]
+      },
+      "facebook": {
+        "reel": true,
+        "tags": [
+          "linh vật đường hoa",
+          "đường hoa tết",
+          "sửa tượng linh vật",
+          "nghề lương 130 triệu"
+        ]
+      }
+    },
+    {
+      "id": "nghe-38",
+      "videoPath": "E:\\Tools\\ComfyColab\\outputs\\nghe_38_don_nha_don_tet_biet_thu_bo_trong_10_nam\\nghe_38_don_nha_don_tet_biet_thu_bo_trong_10_nam_dub_nosub.mp4",
+      "title": "Tập 38: Dọn Biệt Thự Cổ Bỏ Trống 10 Năm Đêm 29 Tết Lương 160 Triệu",
+      "description": "Dọn nhà đón Tết phiên bản cực gắt: tổng vệ sinh biệt thự cổ bỏ trống 10 năm trong đúng 1 đêm 29 Tết lương 160 triệu! Leo thang 7m rửa đèn chùm pha lê thì móc đồng rỉ sét đứt phựt — bạn có dám nhận không?",
+      "hashtags": [
+        "donnhadontet",
+        "bietthuco",
+        "tetnguyendan"
+      ],
+      "platforms": [
+        "tiktok",
+        "youtube",
+        "facebook"
+      ],
+      "publishMode": "post",
+      "visibility": "public",
+      "aiGenerated": true,
+      "tiktok": {},
+      "youtube": {
+        "tags": [
+          "dọn nhà đón tết",
+          "biệt thự cổ bỏ trống",
+          "tổng vệ sinh tết",
+          "nghề lương 160 triệu"
+        ]
+      },
+      "facebook": {
+        "reel": true,
+        "tags": [
+          "dọn nhà đón tết",
+          "biệt thự cổ bỏ trống",
+          "tổng vệ sinh tết",
+          "nghề lương 160 triệu"
+        ]
+      }
+    },
+    {
+      "id": "nghe-39",
+      "videoPath": "E:\\Tools\\ComfyColab\\outputs\\nghe_39_cuu_ho_cao_toc_ve_que_28_tet\\nghe_39_cuu_ho_cao_toc_ve_que_28_tet_dub_nosub.mp4",
+      "title": "Tập 39: Mô-tô Cứu Hộ Thông Tắc Cao Tốc Về Quê Đêm 28 Lương 150 Triệu",
+      "description": "Chạy làn khẩn cấp cứu hộ xe nổ lốp giữa biển đèn đỏ cao tốc về quê đêm 28 Tết lương 150 triệu — sửa quá 4 phút là kẹt thêm 10 cây số! Trời mưa bùn trơn làm trượt văng kích thủy lực, xem pha xử lý cực đỉnh!",
+      "hashtags": [
+        "vequeantet",
+        "cuuhocaotoc",
+        "tetnguyendan"
+      ],
+      "platforms": [
+        "tiktok",
+        "youtube",
+        "facebook"
+      ],
+      "publishMode": "post",
+      "visibility": "public",
+      "aiGenerated": true,
+      "tiktok": {},
+      "youtube": {
+        "tags": [
+          "cứu hộ cao tốc về quê",
+          "kẹt xe về quê ăn tết",
+          "đêm 28 tết",
+          "nghề lương 150 triệu"
+        ]
+      },
+      "facebook": {
+        "reel": true,
+        "tags": [
+          "cứu hộ cao tốc về quê",
+          "kẹt xe về quê ăn tết",
+          "đêm 28 tết",
+          "nghề lương 150 triệu"
+        ]
+      }
+    },
+    {
+      "id": "nghe-40",
+      "videoPath": "E:\\Tools\\ComfyColab\\outputs\\nghe_40_bao_ve_bao_tang_bup_be_co_ca_dem\\nghe_40_bao_ve_bao_tang_bup_be_co_ca_dem_vietsub_full.mp4",
+      "title": "Tập 40: Bảo Vệ Ca Đêm Bảo Tàng Búp Bê Sứ Cổ Lương 280 Triệu",
+      "description": "Bảo vệ ca đêm 00:00 điểm danh tại bảo tàng búp bê sứ cổ lương 280 triệu/tháng — tủ số 4 vừa đếm đủ 12 con mà ngoảnh lại chỉ còn 11, con thứ 12 đang áp sát kính xoay mắt nhìn thẳng ống kính! Bạn dám trực không?",
+      "hashtags": [
+        "bupbeco",
+        "kinhdi",
+        "noiquysinhton"
+      ],
+      "platforms": [
+        "tiktok",
+        "youtube",
+        "facebook"
+      ],
+      "publishMode": "post",
+      "visibility": "public",
+      "aiGenerated": true,
+      "tiktok": {},
+      "youtube": {
+        "tags": [
+          "bảo tàng búp bê cổ",
+          "bảo vệ ca đêm",
+          "nội quy sinh tồn",
+          "nghề lương 280 triệu"
+        ]
+      },
+      "facebook": {
+        "reel": true,
+        "tags": [
+          "bảo tàng búp bê cổ",
+          "bảo vệ ca đêm",
+          "nội quy sinh tồn",
+          "nghề lương 280 triệu"
+        ]
+      }
+    },
+    {
+      "id": "nghe-41",
+      "videoPath": "E:\\Tools\\ComfyColab\\outputs\\nghe_41_don_phong_tang_13_khach_san_co\\nghe_41_don_phong_tang_13_khach_san_co_merged.mp4",
+      "title": "Tập 41: Dọn Phòng Ca 2h Sáng Tầng 13 Khách Sạn Cổ Lương 310 Triệu",
+      "description": "Dọn phòng ca 02:00 ở tầng 13 không có số trên bảng thang máy lương 310 triệu/tháng — phòng ghi trống 20 năm nhưng giường còn vết lõm và cánh tủ gỗ đột ngột tự hé mở lộ năm ngón tay trắng bệch! Bạn chịu nổi mấy đêm?",
+      "hashtags": [
+        "tang13",
+        "khachsanco",
+        "kinhdi"
+      ],
+      "platforms": [
+        "tiktok",
+        "youtube",
+        "facebook"
+      ],
+      "publishMode": "post",
+      "visibility": "public",
+      "aiGenerated": true,
+      "tiktok": {},
+      "youtube": {
+        "tags": [
+          "tầng 13 khách sạn cổ",
+          "dọn phòng ca đêm",
+          "chuyện rùng rợn",
+          "nghề lương 310 triệu"
+        ]
+      },
+      "facebook": {
+        "reel": true,
+        "tags": [
+          "tầng 13 khách sạn cổ",
+          "dọn phòng ca đêm",
+          "chuyện rùng rợn",
+          "nghề lương 310 triệu"
+        ]
+      }
+    },
+    {
+      "id": "nghe-42",
+      "videoPath": "E:\\Tools\\ComfyColab\\outputs\\nghe_42_truc_may_chieu_rap_phim_bo_hoang_00h\\nghe_42_truc_may_chieu_rap_phim_bo_hoang_00h_merged.mp4",
+      "title": "Tập 42: Trực Máy Chiếu Rạp Phim Bỏ Hoang 50 Năm Lương 290 Triệu",
+      "description": "Đúng 00:00 phải chạy hết cuốn phim nhựa 35mm tại rạp bỏ hoang 50 năm lương 290 triệu — đang chiếu thì 4 chiếc ghế nhung trống bên dưới tự bật hạ xuống từng cái, băng đứt trắng màn hình! Quá lạnh sống lưng!",
+      "hashtags": [
+        "rapphimbohoang",
+        "kinhdi",
+        "trucdem"
+      ],
+      "platforms": [
+        "tiktok",
+        "youtube",
+        "facebook"
+      ],
+      "publishMode": "post",
+      "visibility": "public",
+      "aiGenerated": true,
+      "tiktok": {},
+      "youtube": {
+        "tags": [
+          "rạp chiếu phim bỏ hoang",
+          "trực máy chiếu ca đêm",
+          "nội quy rùng rợn",
+          "nghề lương 290 triệu"
+        ]
+      },
+      "facebook": {
+        "reel": true,
+        "tags": [
+          "rạp chiếu phim bỏ hoang",
+          "trực máy chiếu ca đêm",
+          "nội quy rùng rợn",
+          "nghề lương 290 triệu"
+        ]
+      }
+    },
+    {
+      "id": "nghe-43",
+      "videoPath": "E:\\Tools\\ComfyColab\\outputs\\nghe_43_lai_do_dem_ben_song_suong_mu_02h\\nghe_43_lai_do_dem_ben_song_suong_mu_02h_merged.mp4",
+      "title": "Tập 43: Người Lái Đò Ca 2h Sáng Bến Sông Sương Mù Lương 340 Triệu",
+      "description": "Nghe chuông đồng 3 hồi lúc 02:00 sáng là chèo đò sang bến đá vắng tanh lương 340 triệu/tháng — nội quy cấm ngoái đầu nhìn mặt khách! Giữa dòng đò chìm sát mép nước, bàn tay lạnh buốt chạm vai từ phía sau!",
+      "hashtags": [
+        "laido",
+        "bensongsuongmu",
+        "kinhdi"
+      ],
+      "platforms": [
+        "tiktok",
+        "youtube",
+        "facebook"
+      ],
+      "publishMode": "post",
+      "visibility": "public",
+      "aiGenerated": true,
+      "tiktok": {},
+      "youtube": {
+        "tags": [
+          "người lái đò đêm",
+          "bến sông sương mù",
+          "truyện ma dân gian",
+          "nghề lương 340 triệu"
+        ]
+      },
+      "facebook": {
+        "reel": true,
+        "tags": [
+          "người lái đò đêm",
+          "bến sông sương mù",
+          "truyện ma dân gian",
+          "nghề lương 340 triệu"
+        ]
+      }
+    },
+    {
+      "id": "nghe-44",
+      "videoPath": "E:\\Tools\\ComfyColab\\outputs\\nghe_44_truc_tong_dai_dien_thoai_co_03h\\nghe_44_truc_tong_dai_dien_thoai_co_03h_merged.mp4",
+      "title": "Tập 44: Trực Tổng Đài Điện Thoại Cổ Cắt Mạng 1995 Lương 320 Triệu",
+      "description": "Trực ca 03:00 sáng tại trạm tổng đài điện thoại bàn cổ đã cắt sạch dây từ năm 1995 lương 320 triệu — vậy mà cả 12 hàng đèn tự bật đỏ rực, 5 máy không dây đồng loạt đổ chuông réo ầm! Nhớ tuyệt đối cấm trả lời!",
+      "hashtags": [
+        "tongdaico",
+        "kinhdi",
+        "noiquysinhton"
+      ],
+      "platforms": [
+        "tiktok",
+        "youtube",
+        "facebook"
+      ],
+      "publishMode": "post",
+      "visibility": "public",
+      "aiGenerated": true,
+      "tiktok": {},
+      "youtube": {
+        "tags": [
+          "tổng đài điện thoại cổ",
+          "trực ca 3 giờ sáng",
+          "nội quy sinh tồn",
+          "nghề lương 320 triệu"
+        ]
+      },
+      "facebook": {
+        "reel": true,
+        "tags": [
+          "tổng đài điện thoại cổ",
+          "trực ca 3 giờ sáng",
+          "nội quy sinh tồn",
+          "nghề lương 320 triệu"
+        ]
+      }
+    }
+  ]
+}

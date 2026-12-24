@@ -12,6 +12,7 @@ import queue
 import random
 import re
 import shutil
+import subprocess
 import sys
 import threading
 import time
@@ -50,6 +51,8 @@ from h3_director.colab_manager import (
 )
 from h3_director.comfy_client import ComfyClient, ServerCapabilities
 from h3_director.postprocess import (
+    BGM_AUDIO_EXTS,
+    BgmConfig,
     ClipSpec,
     FONT_PRESETS,
     SUBTITLE_COLOR_PRESETS,
@@ -60,14 +63,53 @@ from h3_director.postprocess import (
     build_item_title_style,
     build_timeline_subtitles,
     export_srt,
+    export_voice_only_wav,
     extract_item_display_name,
     extract_last_frame,
+    list_bgm_mood_folders,
     merge_videos_ffmpeg,
     parse_srt,
     probe_video_info,
     render_item_title_on_image,
     render_subtitle_on_image,
     write_srt,
+)
+from h3_director.tts_dubbing import (
+    EDGE_VOICE_LABEL_BY_ID,
+    EDGE_VOICE_PRESETS,
+    PV_VOICE_SAME_LABEL,
+    TTS_ENGINE_LABEL_BY_KEY,
+    TTS_ENGINE_PRESETS,
+    TtsDubConfig,
+    VIENEU_AUTO_VOICE_LABEL,
+    load_vieneu_preset_voice_map,
+)
+from h3_director.script_catalog import (
+    PUBLISH_PLATFORM_SHORT,
+    ScriptCatalogEntry,
+    ScriptCatalogSnapshot,
+    build_multi_platform_publish_json,
+    filter_catalog_entries,
+    format_size_mb,
+    scan_scripts_catalog,
+    update_publish_status,
+)
+from h3_director.publish_manager import (
+    PublishManagerSnapshot,
+    PublishQueueFile,
+    PublishVideoItem,
+    VALID_PUBLISH_MODES,
+    VALID_VISIBILITIES,
+    delete_publish_videos,
+    filter_publish_videos,
+    format_copy_content,
+    move_publish_video,
+    parse_hashtag_text,
+    parse_tags_text,
+    save_publish_queue_settings,
+    save_publish_video_edits,
+    scan_publish_directory,
+    validate_publish_queue_file,
 )
 from h3_director.telegram_notifier import TelegramNotifier
 from h3_director.schema import (
@@ -106,7 +148,52 @@ from h3_director.workflow_builder import (
 from h3_director.worker_pool import PoolJob, WorkerPool
 
 PROJECT_ROOT = pathlib.Path(__file__).resolve().parents[1]
+DEFAULT_SCRIPTS_DIR = PROJECT_ROOT / "kich-ban"
+DEFAULT_PUBLISH_DIR = PROJECT_ROOT / "DangDaKenh"
 DEFAULT_SCRIPT = PROJECT_ROOT / "kich-ban" / "gate_keeper_tap_3_canh_1-5_standard.json"
+
+CATALOG_STATUS_CHOICES = (
+    ("all", "Tất cả trạng thái"),
+    ("merged", "✅ Đã có video dài (đã ghép)"),
+    ("shots_done", "🎬 Đủ cảnh (chưa ghép)"),
+    ("in_progress", "⏳ Đang làm dở"),
+    ("has_video", "🎞 Đã có ít nhất 1 video"),
+    ("not_started", "⬜ Chưa tạo video"),
+    ("error", "⚠ Lỗi đọc JSON"),
+)
+CATALOG_STATUS_LABEL_BY_KEY = dict(CATALOG_STATUS_CHOICES)
+CATALOG_STATUS_KEY_BY_LABEL = {lbl: k for k, lbl in CATALOG_STATUS_CHOICES}
+
+CATALOG_PUBLISH_CHOICES = (
+    ("all", "Tất cả đăng bài"),
+    ("ready_to_publish", "🆕 Sẵn sàng đăng (đã ghép, chưa đăng)"),
+    ("unpublished", "⬜ Chưa đăng / chưa vào gói"),
+    ("queued", "📤 Đã vào file JSON đăng đa kênh"),
+    ("published_any", "🟡 Đã đăng (ít nhất 1 kênh)"),
+    ("published_all", "✅ Đã đăng đủ 3 kênh (TT·YT·FB)"),
+)
+CATALOG_PUBLISH_LABEL_BY_KEY = dict(CATALOG_PUBLISH_CHOICES)
+CATALOG_PUBLISH_KEY_BY_LABEL = {lbl: k for k, lbl in CATALOG_PUBLISH_CHOICES}
+
+PUBMGR_PLATFORM_CHOICES = (
+    ("all", "Tất cả kênh (TT·YT·FB)"),
+    ("tiktok", "TikTok"),
+    ("youtube", "YouTube Shorts"),
+    ("facebook", "Facebook Reels"),
+)
+PUBMGR_PLATFORM_LABEL_BY_KEY = dict(PUBMGR_PLATFORM_CHOICES)
+PUBMGR_PLATFORM_KEY_BY_LABEL = {lbl: k for k, lbl in PUBMGR_PLATFORM_CHOICES}
+
+PUBMGR_STATE_CHOICES = (
+    ("all", "Tất cả trạng thái"),
+    ("unpublished", "⬜ Chưa đăng"),
+    ("published_partial", "🟡 Đã đăng một phần"),
+    ("published_all", "✅ Đã đăng đủ kênh"),
+    ("missing_file", "❌ Thiếu file video"),
+    ("valid_file", "🎬 Có đủ file video"),
+)
+PUBMGR_STATE_LABEL_BY_KEY = dict(PUBMGR_STATE_CHOICES)
+PUBMGR_STATE_KEY_BY_LABEL = {lbl: k for k, lbl in PUBMGR_STATE_CHOICES}
 
 STATUS_LABELS = {
     "pending": "Chờ render",
@@ -285,18 +372,87 @@ class H3DirectorApp:
         self.var_sub_edit_end = tk.StringVar(value="3.0")
         self.var_sub_edit_text = tk.StringVar(value="")
 
+        # Post-processing 3-bus audio: Local TTS (.SRT dubbing) + Seamless BGM library
+        self.bgm_dir = PROJECT_ROOT / "bgm"
+        self._bgm_preset_paths: dict[str, str] = {}
+        self._vieneu_voice_map: dict[str, str] = load_vieneu_preset_voice_map()
+        self.var_post_tts_enabled = tk.BooleanVar(value=False)
+        self.var_post_tts_engine = tk.StringVar(value=TTS_ENGINE_LABEL_BY_KEY["vieneu"])
+        self.var_post_tts_voice = tk.StringVar(value=VIENEU_AUTO_VOICE_LABEL)
+        self.var_post_tts_pv_voice = tk.StringVar(value=PV_VOICE_SAME_LABEL)
+        self.var_post_tts_ref_audio = tk.StringVar(value="")
+        self.var_post_tts_speed = tk.StringVar(value="1.0")
+        self.var_post_export_voice_wav = tk.BooleanVar(value=True)
+        self.var_post_bgm_enabled = tk.BooleanVar(value=False)
+        self.var_post_bgm_source = tk.StringVar(value="")
+        self.var_post_bgm_volume = tk.StringVar(value="22")
+        self.var_post_sfx_duck = tk.StringVar(value="42")
+        self.var_post_normalize_audio = tk.BooleanVar(value=True)
+
         # Multi-JSON Batch Production Tab 6 state
         self.batch_script_paths: list[pathlib.Path] = []
         self.batch_plan: BatchProductionPlan | None = None
         self.var_batch_auto_assets = tk.BooleanVar(value=True)
         self.var_batch_continue_on_error = tk.BooleanVar(value=True)
         self.var_batch_auto_merge = tk.BooleanVar(value=False)
+        self.var_batch_auto_merge_dub_nosub = tk.BooleanVar(value=False)
         self.var_batch_asmr_last_frame = tk.BooleanVar(value=False)
         self.var_batch_random_duration = tk.BooleanVar(value=False)
         self.var_batch_show_item_title = tk.BooleanVar(value=False)
         self.var_batch_summary = tk.StringVar(
             value="Chưa chọn kịch bản nào. Bấm '+ Chọn nhiều file JSON...' để thêm vào hàng đợi sản xuất."
         )
+
+        # Script & Video Catalog Tab 7 state (metadata-only, zero video decoding)
+        self.catalog_root = DEFAULT_SCRIPTS_DIR
+        self.catalog_publish_dir = DEFAULT_PUBLISH_DIR
+        self.catalog_snapshot: ScriptCatalogSnapshot | None = None
+        self.catalog_selected_folder: str = ""
+        self.catalog_entry_by_iid: dict[str, ScriptCatalogEntry] = {}
+        self.catalog_selected_entry: ScriptCatalogEntry | None = None
+        self._catalog_scanning: bool = False
+        self.var_catalog_root = tk.StringVar(value=str(self.catalog_root))
+        self.var_catalog_search = tk.StringVar(value="")
+        self.var_catalog_status_filter = tk.StringVar(value=CATALOG_STATUS_LABEL_BY_KEY["all"])
+        self.var_catalog_publish_filter = tk.StringVar(value=CATALOG_PUBLISH_LABEL_BY_KEY["all"])
+        self.var_catalog_summary = tk.StringVar(
+            value="Mở Tab này hoặc bấm '🔄 Quét lại' để xem toàn bộ kịch bản trong thư mục kich-ban."
+        )
+        self.var_catalog_detail_info = tk.StringVar(
+            value="Chọn một kịch bản ở bảng trên để xem đã tạo đến phân cảnh nào và mở đường dẫn video."
+        )
+
+        # Multi-Platform Publish Queue Manager Tab 8 state (`DangDaKenh/`)
+        self.pubmgr_dir = DEFAULT_PUBLISH_DIR
+        self.pubmgr_snapshot: PublishManagerSnapshot | None = None
+        self.pubmgr_selected_file: PublishQueueFile | None = None
+        self.pubmgr_file_by_iid: dict[str, PublishQueueFile] = {}
+        self.pubmgr_video_by_iid: dict[str, PublishVideoItem] = {}
+        self.pubmgr_selected_video: PublishVideoItem | None = None
+        self._pubmgr_scanning: bool = False
+        self.var_pubmgr_dir = tk.StringVar(value=str(self.pubmgr_dir))
+        self.var_pubmgr_search = tk.StringVar(value="")
+        self.var_pubmgr_platform_filter = tk.StringVar(value=PUBMGR_PLATFORM_LABEL_BY_KEY["all"])
+        self.var_pubmgr_state_filter = tk.StringVar(value=PUBMGR_STATE_LABEL_BY_KEY["all"])
+        self.var_pubmgr_summary = tk.StringVar(
+            value="Mở Tab này hoặc bấm '🔄 Quét lại' để quản lý các file JSON đăng đa kênh trong DangDaKenh."
+        )
+        self.var_pubmgr_file_info = tk.StringVar(
+            value="Chọn một file JSON bên trái để xem và kiểm soát nội dung đăng trên TikTok · YouTube · Facebook."
+        )
+        self.var_pubmgr_ed_id = tk.StringVar(value="")
+        self.var_pubmgr_ed_title = tk.StringVar(value="")
+        self.var_pubmgr_ed_title_len = tk.StringVar(value="0/100")
+        self.var_pubmgr_ed_hashtags = tk.StringVar(value="")
+        self.var_pubmgr_ed_tags = tk.StringVar(value="")
+        self.var_pubmgr_ed_vpath = tk.StringVar(value="")
+        self.var_pubmgr_ed_mode = tk.StringVar(value="post")
+        self.var_pubmgr_ed_vis = tk.StringVar(value="public")
+        self.var_pubmgr_ed_sched = tk.StringVar(value="")
+        self.var_pubmgr_ed_tt = tk.BooleanVar(value=True)
+        self.var_pubmgr_ed_yt = tk.BooleanVar(value=True)
+        self.var_pubmgr_ed_fb = tk.BooleanVar(value=True)
+        self.var_pubmgr_ed_title.trace_add("write", lambda *_: self._update_pubmgr_title_counter())
 
         self._build_ui()
         self.refresh_profiles_ui()
@@ -386,7 +542,7 @@ class H3DirectorApp:
             side=tk.RIGHT, padx=4
         )
 
-        # Notebook (6 tabs)
+        # Notebook (8 tabs)
         self.notebook = ttk.Notebook(self.root)
         self.notebook.pack(fill=tk.BOTH, expand=True, padx=10, pady=(0, 6))
 
@@ -396,6 +552,8 @@ class H3DirectorApp:
         self.tab_settings = ttk.Frame(self.notebook, padding=10)
         self.tab_postprocess = ttk.Frame(self.notebook, padding=8)
         self.tab_batch = ttk.Frame(self.notebook, padding=8)
+        self.tab_catalog = ttk.Frame(self.notebook, padding=8)
+        self.tab_pubmgr = ttk.Frame(self.notebook, padding=8)
 
         self.notebook.add(self.tab_connections, text="1. Kết nối & GPU (Profiles)")
         self.notebook.add(self.tab_assets, text="2. Ảnh tham chiếu (Assets)")
@@ -403,6 +561,8 @@ class H3DirectorApp:
         self.notebook.add(self.tab_settings, text="4. Cài đặt")
         self.notebook.add(self.tab_postprocess, text="5. Hậu kỳ & Ghép Video (VietSub)")
         self.notebook.add(self.tab_batch, text="6. Sản xuất hàng loạt (Nhiều JSON)")
+        self.notebook.add(self.tab_catalog, text="7. Quản lý Kịch bản (kich-ban)")
+        self.notebook.add(self.tab_pubmgr, text="8. Quản lý Đăng đa kênh (DangDaKenh)")
 
         self._build_connections_tab()
         self._build_assets_tab()
@@ -410,6 +570,9 @@ class H3DirectorApp:
         self._build_settings_tab()
         self._build_postprocess_tab()
         self._build_batch_tab()
+        self._build_catalog_tab()
+        self._build_publish_manager_tab()
+        self.notebook.bind("<<NotebookTabChanged>>", self._on_notebook_tab_changed)
 
         # Progress + Log area
         bottom = ttk.Frame(self.root, padding=(10, 0, 10, 10))
@@ -1118,7 +1281,7 @@ class H3DirectorApp:
         left = ttk.Frame(paned, padding=(0, 0, 6, 0))
         right = ttk.Frame(paned, padding=(6, 0, 0, 0))
         paned.add(left, weight=3)
-        paned.add(right, weight=2)
+        paned.add(right, weight=3)
 
         # ---- Left top: Clip sequence ----
         clips_lf = ttk.LabelFrame(
@@ -1271,13 +1434,49 @@ class H3DirectorApp:
             edit_row, text="✕ Xóa", width=6, command=self._on_post_delete_sub_row
         ).pack(side=tk.LEFT, padx=(2, 0))
 
+        # ---- Right pane: Pinned export footer + vertically scrollable preview/settings body ----
+        right_footer = ttk.Frame(right)
+        right_footer.pack(side=tk.BOTTOM, fill=tk.X, pady=(6, 0))
+
+        right_scroll_wrap = ttk.Frame(right)
+        right_scroll_wrap.pack(side=tk.TOP, fill=tk.BOTH, expand=True)
+
+        right_canvas = tk.Canvas(right_scroll_wrap, highlightthickness=0, borderwidth=0)
+        right_vsb = ttk.Scrollbar(
+            right_scroll_wrap, orient=tk.VERTICAL, command=right_canvas.yview
+        )
+        right_canvas.configure(yscrollcommand=right_vsb.set)
+        right_vsb.pack(side=tk.RIGHT, fill=tk.Y)
+        right_canvas.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+
+        right_body = ttk.Frame(right_canvas, padding=(0, 0, 4, 0))
+        right_win_id = right_canvas.create_window((0, 0), window=right_body, anchor=tk.NW)
+
+        def _sync_right_scrollregion(_event=None) -> None:
+            right_canvas.configure(scrollregion=right_canvas.bbox("all"))
+
+        def _sync_right_width(event) -> None:
+            right_canvas.itemconfigure(right_win_id, width=max(200, event.width))
+
+        def _on_right_mousewheel(event) -> None:
+            delta = int(-1 * (event.delta / 120)) if getattr(event, "delta", 0) else 0
+            if delta != 0:
+                right_canvas.yview_scroll(delta, "units")
+
+        right_body.bind("<Configure>", _sync_right_scrollregion)
+        right_canvas.bind("<Configure>", _sync_right_width)
+        right_canvas.bind(
+            "<Enter>", lambda _e: right_canvas.bind_all("<MouseWheel>", _on_right_mousewheel)
+        )
+        right_canvas.bind("<Leave>", lambda _e: right_canvas.unbind_all("<MouseWheel>"))
+
         # ---- Right top: Live VietSub visual preview ----
         prev_lf = ttk.LabelFrame(
-            right, text="Xem trước VietSub trên khung hình thực", padding=8
+            right_body, text="Xem trước VietSub trên khung hình thực", padding=6
         )
-        prev_lf.pack(fill=tk.BOTH, expand=True, pady=(0, 6))
+        prev_lf.pack(fill=tk.X, pady=(0, 6))
 
-        prev_box = tk.Frame(prev_lf, bg="#111827", height=290)
+        prev_box = tk.Frame(prev_lf, bg="#111827", height=150)
         prev_box.pack(fill=tk.BOTH, expand=True)
         prev_box.pack_propagate(False)
         self.lbl_sub_preview = tk.Label(
@@ -1288,36 +1487,38 @@ class H3DirectorApp:
         )
         self.lbl_sub_preview.pack(fill=tk.BOTH, expand=True)
 
-        # ---- Right bottom: VietSub styling & Export ----
+        # ---- Right bottom: VietSub, Local TTS & Seamless BGM Export ----
         cfg_lf = ttk.LabelFrame(
-            right, text="3. Tùy chỉnh VietSub & Xuất Video Hoàn Chỉnh", padding=8
+            right_body, text="3. VietSub, Lồng Tiếng (.SRT) & Nhạc Nền Liền Mạch", padding=8
         )
         cfg_lf.pack(fill=tk.X)
 
         chk_row = ttk.Frame(cfg_lf)
         chk_row.pack(fill=tk.X, pady=(0, 4))
+        chk_row.columnconfigure(0, weight=1)
+        chk_row.columnconfigure(1, weight=1)
         ttk.Checkbutton(
             chk_row,
-            text="Tự động ghép cứng VietSub vào video",
+            text="Ghép cứng VietSub vào video",
             variable=self.var_post_burn_sub,
-        ).pack(anchor=tk.W)
+        ).grid(row=0, column=0, sticky=tk.W, pady=1)
         ttk.Checkbutton(
             chk_row,
-            text="🏷 Hiển thị phụ đề tên vật phẩm đang cắt (phía trên video)",
-            variable=self.var_post_show_item_title,
-        ).pack(anchor=tk.W)
-        ttk.Checkbutton(
-            chk_row,
-            text="Xuất kèm file .SRT đồng bộ theo video dài",
+            text="Xuất kèm file .SRT đồng bộ",
             variable=self.var_post_auto_srt,
-        ).pack(anchor=tk.W)
+        ).grid(row=0, column=1, sticky=tk.W, padx=(6, 0), pady=1)
         ttk.Checkbutton(
             chk_row,
-            text="Nền hộp tối mờ sau phụ đề (dễ đọc)",
+            text="🏷 Hiện tên vật phẩm phía trên",
+            variable=self.var_post_show_item_title,
+        ).grid(row=1, column=0, sticky=tk.W, pady=1)
+        ttk.Checkbutton(
+            chk_row,
+            text="Nền hộp tối mờ sau phụ đề",
             variable=self.var_post_bg_box,
-        ).pack(anchor=tk.W)
-        fade_row = ttk.Frame(chk_row)
-        fade_row.pack(fill=tk.X, pady=(3, 0))
+        ).grid(row=1, column=1, sticky=tk.W, padx=(6, 0), pady=1)
+        fade_row = ttk.Frame(cfg_lf)
+        fade_row.pack(fill=tk.X, pady=(2, 2))
         ttk.Label(fade_row, text="🎵 Nhỏ dần nhạc cuối mỗi cảnh (giây, 0 = tắt):").pack(side=tk.LEFT)
         ttk.Spinbox(
             fade_row,
@@ -1390,8 +1591,154 @@ class H3DirectorApp:
             width=22,
         ).grid(row=3, column=1, columnspan=3, sticky=tk.EW, padx=(4, 0), pady=3)
 
-        out_row = ttk.Frame(cfg_lf)
-        out_row.pack(fill=tk.X, pady=(4, 6))
+        # ---- 3-Bus Audio: Local TTS (.SRT dubbing) ----
+        tts_lf = ttk.LabelFrame(cfg_lf, text="🎙️ Lồng tiếng Việt từ phụ đề (.SRT)", padding=6)
+        tts_lf.pack(fill=tk.X, pady=(4, 4))
+
+        tts_top = ttk.Frame(tts_lf)
+        tts_top.pack(fill=tk.X, pady=(0, 3))
+        ttk.Checkbutton(
+            tts_top,
+            text="Tự động đọc thoại từ VietSub/.SRT (khớp từng câu)",
+            variable=self.var_post_tts_enabled,
+        ).pack(side=tk.LEFT)
+        ttk.Label(tts_top, text="Tốc độ:").pack(side=tk.RIGHT, padx=(6, 2))
+        ttk.Spinbox(
+            tts_top,
+            from_=0.8,
+            to=1.35,
+            increment=0.05,
+            width=5,
+            textvariable=self.var_post_tts_speed,
+        ).pack(side=tk.RIGHT)
+
+        tts_row1 = ttk.Frame(tts_lf)
+        tts_row1.pack(fill=tk.X, pady=2)
+        ttk.Label(tts_row1, text="Engine:").pack(side=tk.LEFT)
+        self.cmb_post_tts_engine = ttk.Combobox(
+            tts_row1,
+            textvariable=self.var_post_tts_engine,
+            values=tuple(TTS_ENGINE_PRESETS.keys()),
+            state="readonly",
+            width=18,
+        )
+        self.cmb_post_tts_engine.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(4, 6))
+        self.cmb_post_tts_engine.bind(
+            "<<ComboboxSelected>>", self._on_post_tts_engine_changed
+        )
+        ttk.Label(tts_row1, text="Giọng chính:").pack(side=tk.LEFT)
+        self.cmb_post_tts_voice = ttk.Combobox(
+            tts_row1,
+            textvariable=self.var_post_tts_voice,
+            values=tuple(self._vieneu_voice_map.keys()),
+            state="readonly",
+            width=22,
+        )
+        self.cmb_post_tts_voice.pack(side=tk.LEFT, padx=(4, 0))
+
+        tts_row_pv = ttk.Frame(tts_lf)
+        tts_row_pv.pack(fill=tk.X, pady=2)
+        ttk.Label(tts_row_pv, text="Giọng PV (dòng 'PV:'):").pack(side=tk.LEFT)
+        self.cmb_post_tts_pv_voice = ttk.Combobox(
+            tts_row_pv,
+            textvariable=self.var_post_tts_pv_voice,
+            values=(PV_VOICE_SAME_LABEL,) + tuple(self._vieneu_voice_map.keys())[1:],
+            state="readonly",
+            width=28,
+        )
+        self.cmb_post_tts_pv_voice.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(4, 0))
+
+        tts_row2 = ttk.Frame(tts_lf)
+        tts_row2.pack(fill=tk.X, pady=(2, 0))
+        ttk.Label(tts_row2, text="Clone giọng (.wav 3–8s):").pack(side=tk.LEFT)
+        ttk.Entry(tts_row2, textvariable=self.var_post_tts_ref_audio).pack(
+            side=tk.LEFT, fill=tk.X, expand=True, padx=4
+        )
+        ttk.Button(
+            tts_row2, text="Chọn...", width=7, command=self._on_post_browse_tts_ref
+        ).pack(side=tk.LEFT, padx=(0, 2))
+        ttk.Button(
+            tts_row2,
+            text="✕",
+            width=3,
+            command=lambda: self.var_post_tts_ref_audio.set(""),
+        ).pack(side=tk.LEFT)
+
+        tts_row3 = ttk.Frame(tts_lf)
+        tts_row3.pack(fill=tk.X, pady=(3, 0))
+        ttk.Checkbutton(
+            tts_row3,
+            text="💾 Xuất kèm audio tách (.wav: giọng + nền)",
+            variable=self.var_post_export_voice_wav,
+        ).pack(side=tk.LEFT)
+        self.btn_post_export_voice = ttk.Button(
+            tts_row3,
+            text="🎙️ Chỉ xuất file giọng (.wav)",
+            command=self._on_post_export_voice_only,
+        )
+        self.btn_post_export_voice.pack(side=tk.RIGHT)
+
+        # ---- 3-Bus Audio: Seamless BGM & Auto-Ducking ----
+        bgm_lf = ttk.LabelFrame(
+            cfg_lf, text="🎵 Nhạc nền liền mạch (BGM) & Trộn âm 3 lớp", padding=6
+        )
+        bgm_lf.pack(fill=tk.X, pady=(0, 4))
+
+        bgm_top = ttk.Frame(bgm_lf)
+        bgm_top.pack(fill=tk.X, pady=(0, 3))
+        ttk.Checkbutton(
+            bgm_top,
+            text="Phủ 1 bài nhạc nền liền mạch cả tập (tự hạ nhạc khi nói)",
+            variable=self.var_post_bgm_enabled,
+        ).pack(side=tk.LEFT)
+        ttk.Checkbutton(
+            bgm_top,
+            text="🔊 -14 LUFS",
+            variable=self.var_post_normalize_audio,
+        ).pack(side=tk.RIGHT)
+
+        bgm_row1 = ttk.Frame(bgm_lf)
+        bgm_row1.pack(fill=tk.X, pady=2)
+        ttk.Label(bgm_row1, text="Kho / File:").pack(side=tk.LEFT)
+        self.cmb_post_bgm_source = ttk.Combobox(
+            bgm_row1,
+            textvariable=self.var_post_bgm_source,
+            width=20,
+        )
+        self.cmb_post_bgm_source.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=4)
+        ttk.Button(
+            bgm_row1, text="File...", width=6, command=self._on_post_browse_bgm_file
+        ).pack(side=tk.LEFT, padx=(0, 2))
+        ttk.Button(
+            bgm_row1, text="Thư mục...", width=9, command=self._on_post_browse_bgm_dir
+        ).pack(side=tk.LEFT)
+
+        bgm_row2 = ttk.Frame(bgm_lf)
+        bgm_row2.pack(fill=tk.X, pady=(2, 0))
+        ttk.Label(bgm_row2, text="Âm lượng BGM (%):").pack(side=tk.LEFT)
+        ttk.Spinbox(
+            bgm_row2,
+            from_=5,
+            to=80,
+            increment=2,
+            width=5,
+            textvariable=self.var_post_bgm_volume,
+        ).pack(side=tk.LEFT, padx=(4, 10))
+        ttk.Label(bgm_row2, text="Nền H3 khi có thoại (%):").pack(side=tk.LEFT)
+        ttk.Spinbox(
+            bgm_row2,
+            from_=0,
+            to=100,
+            increment=5,
+            width=5,
+            textvariable=self.var_post_sfx_duck,
+        ).pack(side=tk.LEFT, padx=(4, 0))
+
+        self._refresh_bgm_mood_presets()
+        self._on_post_tts_engine_changed()
+
+        out_row = ttk.Frame(right_footer)
+        out_row.pack(fill=tk.X, pady=(0, 4))
         ttk.Label(out_row, text="File xuất:").pack(side=tk.LEFT)
         ttk.Entry(out_row, textvariable=self.var_post_output_path).pack(
             side=tk.LEFT, fill=tk.X, expand=True, padx=4
@@ -1400,7 +1747,7 @@ class H3DirectorApp:
             out_row, text="Chọn...", command=self._on_post_browse_output
         ).pack(side=tk.LEFT)
 
-        act_row = ttk.Frame(cfg_lf)
+        act_row = ttk.Frame(right_footer)
         act_row.pack(fill=tk.X)
         self.btn_post_render = ttk.Button(
             act_row,
@@ -1580,8 +1927,9 @@ class H3DirectorApp:
         ).pack(side=tk.LEFT, padx=(0, 14))
         ttk.Checkbutton(
             opt_row,
-            text="Tự động ghép video dài (+ VietSub) sau mỗi kịch bản",
+            text="Tự động ghép video dài (+ VietSub / Lồng tiếng & BGM từ Tab 5)",
             variable=self.var_batch_auto_merge,
+            command=self._on_toggle_batch_auto_merge,
         ).pack(side=tk.LEFT, padx=(0, 14))
 
         opt_row_asmr = ttk.Frame(self.tab_batch)
@@ -1602,6 +1950,12 @@ class H3DirectorApp:
             opt_row_asmr,
             text="🏷 Hiện tên vật phẩm phía trên video (khi ghép)",
             variable=self.var_batch_show_item_title,
+        ).pack(side=tk.LEFT, padx=(0, 16))
+        ttk.Checkbutton(
+            opt_row_asmr,
+            text="🎙 Tự động ghép video dài + Lồng tiếng (không chèn phụ đề)",
+            variable=self.var_batch_auto_merge_dub_nosub,
+            command=self._on_toggle_batch_auto_merge_dub_nosub,
         ).pack(side=tk.LEFT)
 
         act_row = ttk.Frame(self.tab_batch)
@@ -1619,6 +1973,615 @@ class H3DirectorApp:
             state=tk.DISABLED,
         )
         self.btn_batch_stop.pack(side=tk.LEFT)
+
+    def _build_catalog_tab(self) -> None:
+        # Row 1: Root folder selector & quick actions
+        top_bar = ttk.Frame(self.tab_catalog)
+        top_bar.pack(fill=tk.X, pady=(0, 6))
+
+        ttk.Label(top_bar, text="Thư mục kịch bản:").pack(side=tk.LEFT)
+        ttk.Entry(top_bar, textvariable=self.var_catalog_root, width=38).pack(
+            side=tk.LEFT, padx=(4, 4)
+        )
+        ttk.Button(top_bar, text="Chọn...", command=self._on_browse_catalog_root).pack(
+            side=tk.LEFT, padx=2
+        )
+        self.btn_catalog_rescan = ttk.Button(
+            top_bar, text="🔄 Quét lại", command=lambda: self.refresh_catalog_tab(async_scan=True)
+        )
+        self.btn_catalog_rescan.pack(side=tk.LEFT, padx=(4, 2))
+        ttk.Button(
+            top_bar,
+            text="📂 Mở kich-ban",
+            command=lambda: self._open_path(pathlib.Path(self.var_catalog_root.get().strip() or self.catalog_root)),
+        ).pack(side=tk.LEFT, padx=2)
+        ttk.Button(
+            top_bar,
+            text="📂 Mở DangDaKenh",
+            command=lambda: self._open_path(self.catalog_publish_dir),
+        ).pack(side=tk.LEFT, padx=2)
+
+        filter_bar = ttk.Frame(self.tab_catalog)
+        filter_bar.pack(fill=tk.X, pady=(0, 6))
+
+        ttk.Label(filter_bar, text="🔍 Tìm:").pack(side=tk.LEFT)
+        ent_search = ttk.Entry(filter_bar, textvariable=self.var_catalog_search, width=26)
+        ent_search.pack(side=tk.LEFT, padx=(4, 10))
+        ent_search.bind("<KeyRelease>", lambda _e: self._apply_catalog_filters())
+
+        ttk.Label(filter_bar, text="Trạng thái video:").pack(side=tk.LEFT)
+        cb_status = ttk.Combobox(
+            filter_bar,
+            textvariable=self.var_catalog_status_filter,
+            values=[lbl for _, lbl in CATALOG_STATUS_CHOICES],
+            state="readonly",
+            width=25,
+        )
+        cb_status.pack(side=tk.LEFT, padx=(4, 10))
+        cb_status.bind("<<ComboboxSelected>>", lambda _e: self._apply_catalog_filters())
+
+        ttk.Label(filter_bar, text="Đăng đa kênh:").pack(side=tk.LEFT)
+        cb_pub = ttk.Combobox(
+            filter_bar,
+            textvariable=self.var_catalog_publish_filter,
+            values=[lbl for _, lbl in CATALOG_PUBLISH_CHOICES],
+            state="readonly",
+            width=30,
+        )
+        cb_pub.pack(side=tk.LEFT, padx=(4, 0))
+        cb_pub.bind("<<ComboboxSelected>>", lambda _e: self._apply_catalog_filters())
+
+        ttk.Label(
+            self.tab_catalog,
+            textvariable=self.var_catalog_summary,
+            foreground="#0f766e",
+            font=("Segoe UI", 9, "bold"),
+        ).pack(anchor=tk.W, pady=(0, 6))
+
+        # Main split: Left = Topic Folder Tree | Right = Scripts table + Shot breakdown
+        main_paned = ttk.PanedWindow(self.tab_catalog, orient=tk.HORIZONTAL)
+        main_paned.pack(fill=tk.BOTH, expand=True)
+
+        # Left pane: Folder tree by topic
+        left_frame = ttk.LabelFrame(main_paned, text="Chủ đề / Thư mục con", padding=6)
+        main_paned.add(left_frame, weight=1)
+
+        ftree_wrap = ttk.Frame(left_frame)
+        ftree_wrap.pack(fill=tk.BOTH, expand=True)
+        self.tree_catalog_folders = ttk.Treeview(
+            ftree_wrap,
+            columns=("stats",),
+            show="tree headings",
+            selectmode="browse",
+        )
+        self.tree_catalog_folders.heading("#0", text="Thư mục / Chủ đề")
+        self.tree_catalog_folders.heading("stats", text="Tiến độ")
+        self.tree_catalog_folders.column("#0", width=190, minwidth=130, stretch=True)
+        self.tree_catalog_folders.column("stats", width=95, minwidth=75, anchor=tk.E, stretch=False)
+        self.tree_catalog_folders.tag_configure("folder_all_done", foreground="#15803d")
+        self.tree_catalog_folders.tag_configure("folder_partial", foreground="#b45309")
+        self.tree_catalog_folders.tag_configure("folder_empty", foreground="#6b7280")
+        ft_vsb = ttk.Scrollbar(
+            ftree_wrap, orient=tk.VERTICAL, command=self.tree_catalog_folders.yview
+        )
+        self.tree_catalog_folders.configure(yscrollcommand=ft_vsb.set)
+        self.tree_catalog_folders.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        ft_vsb.pack(side=tk.RIGHT, fill=tk.Y)
+        self.tree_catalog_folders.bind("<<TreeviewSelect>>", self._on_catalog_folder_select)
+
+        folder_btn_row = ttk.Frame(left_frame)
+        folder_btn_row.pack(fill=tk.X, pady=(6, 0))
+        ttk.Button(
+            folder_btn_row,
+            text="📂 Mở thư mục chủ đề",
+            command=self._on_catalog_open_selected_folder,
+        ).pack(side=tk.LEFT, fill=tk.X, expand=True)
+
+        # Right pane: Vertical split (top = script list, bottom = shot breakdown & open buttons)
+        right_paned = ttk.PanedWindow(main_paned, orient=tk.VERTICAL)
+        main_paned.add(right_paned, weight=3)
+
+        scripts_frame = ttk.LabelFrame(
+            right_paned, text="Danh sách kịch bản trong chủ đề (chọn 1 hoặc nhiều)", padding=6
+        )
+        right_paned.add(scripts_frame, weight=3)
+
+        stree_wrap = ttk.Frame(scripts_frame)
+        stree_wrap.pack(fill=tk.BOTH, expand=True)
+        scols = ("file", "title", "ratio", "progress", "reached", "merged", "publish", "status")
+        self.tree_catalog_scripts = ttk.Treeview(
+            stree_wrap,
+            columns=scols,
+            show="headings",
+            selectmode="extended",
+        )
+        self.tree_catalog_scripts.heading("file", text="File JSON")
+        self.tree_catalog_scripts.heading("title", text="Tiêu đề / Dự án")
+        self.tree_catalog_scripts.heading("ratio", text="Tỷ lệ")
+        self.tree_catalog_scripts.heading("progress", text="Số cảnh")
+        self.tree_catalog_scripts.heading("reached", text="Đã tạo đến phân cảnh")
+        self.tree_catalog_scripts.heading("merged", text="Video hoàn chỉnh")
+        self.tree_catalog_scripts.heading("publish", text="Đăng đa kênh")
+        self.tree_catalog_scripts.heading("status", text="Trạng thái")
+
+        self.tree_catalog_scripts.column("file", width=175, minwidth=120)
+        self.tree_catalog_scripts.column("title", width=220, minwidth=145)
+        self.tree_catalog_scripts.column("ratio", width=48, minwidth=44, anchor=tk.CENTER, stretch=False)
+        self.tree_catalog_scripts.column("progress", width=74, minwidth=62, anchor=tk.CENTER, stretch=False)
+        self.tree_catalog_scripts.column("reached", width=165, minwidth=120)
+        self.tree_catalog_scripts.column("merged", width=135, minwidth=100)
+        self.tree_catalog_scripts.column("publish", width=150, minwidth=115)
+        self.tree_catalog_scripts.column("status", width=135, minwidth=105)
+
+        self.tree_catalog_scripts.tag_configure("merged", foreground="#15803d")
+        self.tree_catalog_scripts.tag_configure("shots_done", foreground="#0369a1")
+        self.tree_catalog_scripts.tag_configure("in_progress", foreground="#b45309")
+        self.tree_catalog_scripts.tag_configure("not_started", foreground="#4b5563")
+        self.tree_catalog_scripts.tag_configure("error", foreground="#b91c1c")
+
+        st_vsb = ttk.Scrollbar(
+            stree_wrap, orient=tk.VERTICAL, command=self.tree_catalog_scripts.yview
+        )
+        self.tree_catalog_scripts.configure(yscrollcommand=st_vsb.set)
+        self.tree_catalog_scripts.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        st_vsb.pack(side=tk.RIGHT, fill=tk.Y)
+        self.tree_catalog_scripts.bind("<<TreeviewSelect>>", self._on_catalog_script_select)
+        self.tree_catalog_scripts.bind("<Double-1>", lambda _e: self._on_catalog_open_video_path())
+
+        s_act = ttk.Frame(scripts_frame)
+        s_act.pack(fill=tk.X, pady=(6, 0))
+        self.btn_catalog_open_path = ttk.Button(
+            s_act,
+            text="📂 Mở đường dẫn Video",
+            command=self._on_catalog_open_video_path,
+            state=tk.DISABLED,
+        )
+        self.btn_catalog_open_path.pack(side=tk.LEFT, padx=(0, 4))
+        self.btn_catalog_play_merged = ttk.Button(
+            s_act,
+            text="▶ Mở Video hoàn chỉnh",
+            command=self._on_catalog_play_merged_video,
+            state=tk.DISABLED,
+        )
+        self.btn_catalog_play_merged.pack(side=tk.LEFT, padx=2)
+        self.btn_catalog_copy_path = ttk.Button(
+            s_act,
+            text="📋 Copy đường dẫn",
+            command=self._on_catalog_copy_video_path,
+            state=tk.DISABLED,
+        )
+        self.btn_catalog_copy_path.pack(side=tk.LEFT, padx=2)
+        self.btn_catalog_open_tab3 = ttk.Button(
+            s_act,
+            text="📝 Mở kịch bản (Tab 3)",
+            command=self._on_catalog_open_in_editor,
+            state=tk.DISABLED,
+        )
+        self.btn_catalog_open_tab3.pack(side=tk.LEFT, padx=(8, 2))
+        self.btn_catalog_send_batch = ttk.Button(
+            s_act,
+            text="📚 Đưa vào Sản xuất hàng loạt (Tab 6)",
+            command=self._on_catalog_send_to_batch,
+            state=tk.DISABLED,
+        )
+        self.btn_catalog_send_batch.pack(side=tk.RIGHT)
+
+        pub_act = ttk.Frame(scripts_frame)
+        pub_act.pack(fill=tk.X, pady=(4, 0))
+        self.btn_catalog_mark_pub_all = ttk.Button(
+            pub_act,
+            text="✅ Đánh dấu đã đăng 3 kênh (TT·YT·FB)",
+            command=self._on_catalog_mark_published_all,
+            state=tk.DISABLED,
+        )
+        self.btn_catalog_mark_pub_all.pack(side=tk.LEFT, padx=(0, 4))
+        self.btn_catalog_edit_pub = ttk.Button(
+            pub_act,
+            text="📌 Chọn nền tảng đã đăng...",
+            command=self._on_catalog_edit_publish_dialog,
+            state=tk.DISABLED,
+        )
+        self.btn_catalog_edit_pub.pack(side=tk.LEFT, padx=2)
+        self.btn_catalog_export_pub = ttk.Button(
+            pub_act,
+            text="↗ Xuất JSON Đăng đa kênh (các mục đã chọn)",
+            command=self._on_catalog_export_publish_json,
+            state=tk.DISABLED,
+        )
+        self.btn_catalog_export_pub.pack(side=tk.RIGHT)
+
+        # Bottom-Right: Lightweight shot breakdown (no video preview loading)
+        detail_frame = ttk.LabelFrame(
+            right_paned,
+            text="Chi tiết phân cảnh & file video (chỉ đọc thông tin file, không tải video)",
+            padding=6,
+        )
+        right_paned.add(detail_frame, weight=2)
+
+        ttk.Label(
+            detail_frame,
+            textvariable=self.var_catalog_detail_info,
+            foreground="#1f2937",
+            wraplength=920,
+            justify=tk.LEFT,
+        ).pack(anchor=tk.W, pady=(0, 6))
+
+        dtree_wrap = ttk.Frame(detail_frame)
+        dtree_wrap.pack(fill=tk.BOTH, expand=True)
+        dcols = ("idx", "shot_id", "title", "duration", "status", "file", "updated")
+        self.tree_catalog_shots = ttk.Treeview(
+            dtree_wrap,
+            columns=dcols,
+            show="headings",
+            selectmode="browse",
+        )
+        self.tree_catalog_shots.heading("idx", text="#")
+        self.tree_catalog_shots.heading("shot_id", text="Shot ID")
+        self.tree_catalog_shots.heading("title", text="Tên phân cảnh")
+        self.tree_catalog_shots.heading("duration", text="Giây")
+        self.tree_catalog_shots.heading("status", text="Trạng thái")
+        self.tree_catalog_shots.heading("file", text="File video & Dung lượng")
+        self.tree_catalog_shots.heading("updated", text="Cập nhật")
+
+        self.tree_catalog_shots.column("idx", width=38, minwidth=34, anchor=tk.CENTER, stretch=False)
+        self.tree_catalog_shots.column("shot_id", width=125, minwidth=95, stretch=False)
+        self.tree_catalog_shots.column("title", width=265, minwidth=150)
+        self.tree_catalog_shots.column("duration", width=48, minwidth=42, anchor=tk.CENTER, stretch=False)
+        self.tree_catalog_shots.column("status", width=115, minwidth=95, anchor=tk.CENTER, stretch=False)
+        self.tree_catalog_shots.column("file", width=190, minwidth=130)
+        self.tree_catalog_shots.column("updated", width=125, minwidth=105, anchor=tk.CENTER, stretch=False)
+
+        self.tree_catalog_shots.tag_configure("shot_done", foreground="#15803d")
+        self.tree_catalog_shots.tag_configure("shot_pending", foreground="#6b7280")
+        self.tree_catalog_shots.tag_configure("shot_error", foreground="#b91c1c")
+
+        dt_vsb = ttk.Scrollbar(
+            dtree_wrap, orient=tk.VERTICAL, command=self.tree_catalog_shots.yview
+        )
+        self.tree_catalog_shots.configure(yscrollcommand=dt_vsb.set)
+        self.tree_catalog_shots.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        dt_vsb.pack(side=tk.RIGHT, fill=tk.Y)
+        self.tree_catalog_shots.bind("<<TreeviewSelect>>", self._on_catalog_shot_select)
+        self.tree_catalog_shots.bind("<Double-1>", lambda _e: self._on_catalog_open_shot_path())
+
+        d_act = ttk.Frame(detail_frame)
+        d_act.pack(fill=tk.X, pady=(6, 0))
+        self.btn_catalog_open_shot = ttk.Button(
+            d_act,
+            text="📂 Mở đường dẫn phân cảnh đang chọn",
+            command=self._on_catalog_open_shot_path,
+            state=tk.DISABLED,
+        )
+        self.btn_catalog_open_shot.pack(side=tk.LEFT, padx=(0, 4))
+        self.btn_catalog_play_shot = ttk.Button(
+            d_act,
+            text="▶ Mở file phân cảnh đang chọn",
+            command=self._on_catalog_play_shot_video,
+            state=tk.DISABLED,
+        )
+        self.btn_catalog_play_shot.pack(side=tk.LEFT, padx=2)
+        self.btn_catalog_open_json = ttk.Button(
+            d_act,
+            text="📄 Mở đường dẫn file JSON",
+            command=self._on_catalog_open_json_path,
+            state=tk.DISABLED,
+        )
+        self.btn_catalog_open_json.pack(side=tk.RIGHT)
+
+    def _build_publish_manager_tab(self) -> None:
+        # Row 1: DangDaKenh folder selector & top actions
+        top_bar = ttk.Frame(self.tab_pubmgr)
+        top_bar.pack(fill=tk.X, pady=(0, 6))
+
+        ttk.Label(top_bar, text="Thư mục DangDaKenh:").pack(side=tk.LEFT)
+        ttk.Entry(top_bar, textvariable=self.var_pubmgr_dir, width=38).pack(
+            side=tk.LEFT, padx=(4, 4)
+        )
+        ttk.Button(top_bar, text="Chọn...", command=self._on_browse_pubmgr_dir).pack(
+            side=tk.LEFT, padx=2
+        )
+        self.btn_pubmgr_rescan = ttk.Button(
+            top_bar,
+            text="🔄 Quét lại",
+            command=lambda: self.refresh_publish_manager_tab(async_scan=True),
+        )
+        self.btn_pubmgr_rescan.pack(side=tk.LEFT, padx=(4, 2))
+        ttk.Button(
+            top_bar,
+            text="📂 Mở DangDaKenh",
+            command=lambda: self._open_path(
+                pathlib.Path(self.var_pubmgr_dir.get().strip() or self.pubmgr_dir)
+            ),
+        ).pack(side=tk.LEFT, padx=2)
+        self.btn_pubmgr_validate = ttk.Button(
+            top_bar,
+            text="✔ Kiểm tra lỗi gói JSON",
+            command=self._on_pubmgr_validate_file,
+            state=tk.DISABLED,
+        )
+        self.btn_pubmgr_validate.pack(side=tk.RIGHT, padx=(4, 0))
+
+        # Row 2: Filters
+        filter_bar = ttk.Frame(self.tab_pubmgr)
+        filter_bar.pack(fill=tk.X, pady=(0, 6))
+
+        ttk.Label(filter_bar, text="🔍 Tìm:").pack(side=tk.LEFT)
+        ent_search = ttk.Entry(filter_bar, textvariable=self.var_pubmgr_search, width=28)
+        ent_search.pack(side=tk.LEFT, padx=(4, 10))
+        ent_search.bind("<KeyRelease>", lambda _e: self._apply_pubmgr_video_filters())
+
+        ttk.Label(filter_bar, text="Kênh:").pack(side=tk.LEFT)
+        cb_plat = ttk.Combobox(
+            filter_bar,
+            textvariable=self.var_pubmgr_platform_filter,
+            values=[lbl for _, lbl in PUBMGR_PLATFORM_CHOICES],
+            state="readonly",
+            width=22,
+        )
+        cb_plat.pack(side=tk.LEFT, padx=(4, 10))
+        cb_plat.bind("<<ComboboxSelected>>", lambda _e: self._apply_pubmgr_video_filters())
+
+        ttk.Label(filter_bar, text="Trạng thái:").pack(side=tk.LEFT)
+        cb_state = ttk.Combobox(
+            filter_bar,
+            textvariable=self.var_pubmgr_state_filter,
+            values=[lbl for _, lbl in PUBMGR_STATE_CHOICES],
+            state="readonly",
+            width=24,
+        )
+        cb_state.pack(side=tk.LEFT, padx=(4, 0))
+        cb_state.bind("<<ComboboxSelected>>", lambda _e: self._apply_pubmgr_video_filters())
+
+        ttk.Label(
+            self.tab_pubmgr,
+            textvariable=self.var_pubmgr_summary,
+            foreground="#0f766e",
+            font=("Segoe UI", 9, "bold"),
+        ).pack(anchor=tk.W, pady=(0, 6))
+
+        # Main horizontal split: Left = JSON package files | Right = Video queue + Inline editor
+        main_paned = ttk.PanedWindow(self.tab_pubmgr, orient=tk.HORIZONTAL)
+        main_paned.pack(fill=tk.BOTH, expand=True)
+
+        # Left pane: DangDaKenh/*.json files
+        left_frame = ttk.LabelFrame(main_paned, text="Danh sách file JSON (DangDaKenh)", padding=6)
+        main_paned.add(left_frame, weight=1)
+
+        ftree_wrap = ttk.Frame(left_frame)
+        ftree_wrap.pack(fill=tk.BOTH, expand=True)
+        self.tree_pubmgr_files = ttk.Treeview(
+            ftree_wrap,
+            columns=("count", "progress"),
+            show="tree headings",
+            selectmode="browse",
+        )
+        self.tree_pubmgr_files.heading("#0", text="File JSON")
+        self.tree_pubmgr_files.heading("count", text="Video")
+        self.tree_pubmgr_files.heading("progress", text="Tiến độ")
+        self.tree_pubmgr_files.column("#0", width=190, minwidth=130, stretch=True)
+        self.tree_pubmgr_files.column("count", width=48, minwidth=42, anchor=tk.CENTER, stretch=False)
+        self.tree_pubmgr_files.column("progress", width=115, minwidth=90, anchor=tk.E, stretch=False)
+        self.tree_pubmgr_files.tag_configure("pkg_done", foreground="#15803d")
+        self.tree_pubmgr_files.tag_configure("pkg_partial", foreground="#b45309")
+        self.tree_pubmgr_files.tag_configure("pkg_todo", foreground="#1f2937")
+        self.tree_pubmgr_files.tag_configure("pkg_error", foreground="#b91c1c")
+
+        f_vsb = ttk.Scrollbar(ftree_wrap, orient=tk.VERTICAL, command=self.tree_pubmgr_files.yview)
+        self.tree_pubmgr_files.configure(yscrollcommand=f_vsb.set)
+        self.tree_pubmgr_files.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        f_vsb.pack(side=tk.RIGHT, fill=tk.Y)
+        self.tree_pubmgr_files.bind("<<TreeviewSelect>>", self._on_pubmgr_file_select)
+        self.tree_pubmgr_files.bind("<Double-1>", lambda _e: self._on_pubmgr_open_json_file())
+
+        f_btn_row = ttk.Frame(left_frame)
+        f_btn_row.pack(fill=tk.X, pady=(6, 0))
+        self.btn_pubmgr_pkg_cfg = ttk.Button(
+            f_btn_row,
+            text="⚙ Cấu hình gói (Profile / Lịch / Page)",
+            command=self._on_pubmgr_edit_package_settings,
+            state=tk.DISABLED,
+        )
+        self.btn_pubmgr_pkg_cfg.pack(fill=tk.X, pady=(0, 4))
+        self.btn_pubmgr_open_json = ttk.Button(
+            f_btn_row,
+            text="📄 Mở vị trí file JSON",
+            command=self._on_pubmgr_open_json_file,
+            state=tk.DISABLED,
+        )
+        self.btn_pubmgr_open_json.pack(fill=tk.X)
+
+        # Right pane: Vertical split (top = videos table, bottom = quick editor + copy)
+        right_paned = ttk.PanedWindow(main_paned, orient=tk.VERTICAL)
+        main_paned.add(right_paned, weight=3)
+
+        videos_frame = ttk.LabelFrame(
+            right_paned, text="Danh sách video trong gói đăng (chọn 1 hoặc nhiều)", padding=6
+        )
+        right_paned.add(videos_frame, weight=3)
+
+        ttk.Label(
+            videos_frame,
+            textvariable=self.var_pubmgr_file_info,
+            foreground="#374151",
+            wraplength=920,
+            justify=tk.LEFT,
+        ).pack(anchor=tk.W, pady=(0, 4))
+
+        vtree_wrap = ttk.Frame(videos_frame)
+        vtree_wrap.pack(fill=tk.BOTH, expand=True)
+        vcols = ("idx", "vid_id", "title", "file", "plats", "mode", "pub_status")
+        self.tree_pubmgr_videos = ttk.Treeview(
+            vtree_wrap,
+            columns=vcols,
+            show="headings",
+            selectmode="extended",
+        )
+        self.tree_pubmgr_videos.heading("idx", text="#")
+        self.tree_pubmgr_videos.heading("vid_id", text="ID")
+        self.tree_pubmgr_videos.heading("title", text="Tiêu đề đăng")
+        self.tree_pubmgr_videos.heading("file", text="File Video")
+        self.tree_pubmgr_videos.heading("plats", text="Kênh")
+        self.tree_pubmgr_videos.heading("mode", text="Chế độ / Lịch")
+        self.tree_pubmgr_videos.heading("pub_status", text="Trạng thái đăng")
+
+        self.tree_pubmgr_videos.column("idx", width=34, minwidth=30, anchor=tk.CENTER, stretch=False)
+        self.tree_pubmgr_videos.column("vid_id", width=85, minwidth=68, stretch=False)
+        self.tree_pubmgr_videos.column("title", width=260, minwidth=160)
+        self.tree_pubmgr_videos.column("file", width=195, minwidth=130)
+        self.tree_pubmgr_videos.column("plats", width=72, minwidth=58, anchor=tk.CENTER, stretch=False)
+        self.tree_pubmgr_videos.column("mode", width=120, minwidth=90, anchor=tk.CENTER, stretch=False)
+        self.tree_pubmgr_videos.column("pub_status", width=140, minwidth=110, anchor=tk.CENTER, stretch=False)
+
+        self.tree_pubmgr_videos.tag_configure("vid_pub_all", foreground="#15803d")
+        self.tree_pubmgr_videos.tag_configure("vid_pub_partial", foreground="#b45309")
+        self.tree_pubmgr_videos.tag_configure("vid_todo", foreground="#1f2937")
+        self.tree_pubmgr_videos.tag_configure("vid_missing", foreground="#b91c1c")
+
+        v_vsb = ttk.Scrollbar(vtree_wrap, orient=tk.VERTICAL, command=self.tree_pubmgr_videos.yview)
+        self.tree_pubmgr_videos.configure(yscrollcommand=v_vsb.set)
+        self.tree_pubmgr_videos.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        v_vsb.pack(side=tk.RIGHT, fill=tk.Y)
+        self.tree_pubmgr_videos.bind("<<TreeviewSelect>>", self._on_pubmgr_video_select)
+        self.tree_pubmgr_videos.bind("<Double-1>", lambda _e: self._on_pubmgr_open_video_path())
+
+        v_act1 = ttk.Frame(videos_frame)
+        v_act1.pack(fill=tk.X, pady=(6, 0))
+        self.btn_pubmgr_up = ttk.Button(
+            v_act1, text="▲ Lên", command=lambda: self._on_pubmgr_move_video(-1), state=tk.DISABLED
+        )
+        self.btn_pubmgr_up.pack(side=tk.LEFT, padx=(0, 2))
+        self.btn_pubmgr_down = ttk.Button(
+            v_act1, text="▼ Xuống", command=lambda: self._on_pubmgr_move_video(1), state=tk.DISABLED
+        )
+        self.btn_pubmgr_down.pack(side=tk.LEFT, padx=2)
+        self.btn_pubmgr_del = ttk.Button(
+            v_act1, text="🗑 Xóa khỏi gói", command=self._on_pubmgr_delete_videos, state=tk.DISABLED
+        )
+        self.btn_pubmgr_del.pack(side=tk.LEFT, padx=(6, 6))
+        self.btn_pubmgr_open_vid = ttk.Button(
+            v_act1, text="📂 Mở thư mục Video", command=self._on_pubmgr_open_video_path, state=tk.DISABLED
+        )
+        self.btn_pubmgr_open_vid.pack(side=tk.LEFT, padx=2)
+        self.btn_pubmgr_play_vid = ttk.Button(
+            v_act1, text="▶ Mở Video", command=self._on_pubmgr_play_video, state=tk.DISABLED
+        )
+        self.btn_pubmgr_play_vid.pack(side=tk.LEFT, padx=2)
+        self.btn_pubmgr_edit_pub = ttk.Button(
+            v_act1,
+            text="📌 Chọn kênh đã đăng...",
+            command=self._on_pubmgr_edit_publish_dialog,
+            state=tk.DISABLED,
+        )
+        self.btn_pubmgr_edit_pub.pack(side=tk.RIGHT, padx=(4, 0))
+        self.btn_pubmgr_mark_pub_all = ttk.Button(
+            v_act1,
+            text="✅ Đánh dấu đã đăng 3 kênh",
+            command=self._on_pubmgr_mark_published_all,
+            state=tk.DISABLED,
+        )
+        self.btn_pubmgr_mark_pub_all.pack(side=tk.RIGHT)
+
+        # Bottom-Right: Inline content editor & 1-click Copy for manual posting
+        ed_frame = ttk.LabelFrame(
+            right_paned,
+            text="Chỉnh sửa nội dung đăng & Copy nhanh (TikTok · YouTube · Facebook)",
+            padding=6,
+        )
+        right_paned.add(ed_frame, weight=2)
+
+        r1 = ttk.Frame(ed_frame)
+        r1.pack(fill=tk.X, pady=(0, 4))
+        ttk.Label(r1, text="Tiêu đề (YT):", width=12).pack(side=tk.LEFT)
+        self.ent_pubmgr_title = ttk.Entry(r1, textvariable=self.var_pubmgr_ed_title)
+        self.ent_pubmgr_title.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(0, 6))
+        self.lbl_pubmgr_title_len = ttk.Label(
+            r1, textvariable=self.var_pubmgr_ed_title_len, width=9, anchor=tk.E
+        )
+        self.lbl_pubmgr_title_len.pack(side=tk.RIGHT)
+
+        r2 = ttk.Frame(ed_frame)
+        r2.pack(fill=tk.BOTH, expand=True, pady=(0, 4))
+        ttk.Label(r2, text="Mô tả / Cap:", width=12).pack(side=tk.LEFT, anchor=tk.N, pady=2)
+        self.txt_pubmgr_desc = tk.Text(r2, height=3, wrap=tk.WORD, font=("Segoe UI", 9))
+        self.txt_pubmgr_desc.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+
+        r3 = ttk.Frame(ed_frame)
+        r3.pack(fill=tk.X, pady=(0, 4))
+        ttk.Label(r3, text="Hashtags:", width=12).pack(side=tk.LEFT)
+        ttk.Entry(r3, textvariable=self.var_pubmgr_ed_hashtags, width=32).pack(
+            side=tk.LEFT, fill=tk.X, expand=True, padx=(0, 8)
+        )
+        ttk.Label(r3, text="Tags YT/FB:").pack(side=tk.LEFT)
+        ttk.Entry(r3, textvariable=self.var_pubmgr_ed_tags, width=36).pack(
+            side=tk.LEFT, fill=tk.X, expand=True, padx=(4, 0)
+        )
+
+        r4 = ttk.Frame(ed_frame)
+        r4.pack(fill=tk.X, pady=(0, 4))
+        ttk.Label(r4, text="Kênh & Lịch:", width=12).pack(side=tk.LEFT)
+        ttk.Checkbutton(r4, text="TikTok", variable=self.var_pubmgr_ed_tt).pack(side=tk.LEFT, padx=(0, 6))
+        ttk.Checkbutton(r4, text="YouTube", variable=self.var_pubmgr_ed_yt).pack(side=tk.LEFT, padx=(0, 6))
+        ttk.Checkbutton(r4, text="Facebook", variable=self.var_pubmgr_ed_fb).pack(side=tk.LEFT, padx=(0, 10))
+        ttk.Label(r4, text="Chế độ:").pack(side=tk.LEFT)
+        ttk.Combobox(
+            r4,
+            textvariable=self.var_pubmgr_ed_mode,
+            values=VALID_PUBLISH_MODES,
+            state="readonly",
+            width=9,
+        ).pack(side=tk.LEFT, padx=(3, 8))
+        ttk.Label(r4, text="Quyền:").pack(side=tk.LEFT)
+        ttk.Combobox(
+            r4,
+            textvariable=self.var_pubmgr_ed_vis,
+            values=VALID_VISIBILITIES,
+            state="readonly",
+            width=8,
+        ).pack(side=tk.LEFT, padx=(3, 8))
+        ttk.Label(r4, text="Hẹn giờ:").pack(side=tk.LEFT)
+        ttk.Entry(r4, textvariable=self.var_pubmgr_ed_sched, width=17).pack(side=tk.LEFT, padx=(3, 0))
+
+        r5 = ttk.Frame(ed_frame)
+        r5.pack(fill=tk.X, pady=(0, 6))
+        ttk.Label(r5, text="File Video:", width=12).pack(side=tk.LEFT)
+        ttk.Entry(r5, textvariable=self.var_pubmgr_ed_vpath).pack(
+            side=tk.LEFT, fill=tk.X, expand=True, padx=(0, 4)
+        )
+        self.btn_pubmgr_browse_vid = ttk.Button(
+            r5, text="Chọn file...", command=self._on_pubmgr_browse_video_path, state=tk.DISABLED
+        )
+        self.btn_pubmgr_browse_vid.pack(side=tk.RIGHT)
+
+        r6 = ttk.Frame(ed_frame)
+        r6.pack(fill=tk.X)
+        self.btn_pubmgr_save = ttk.Button(
+            r6,
+            text="💾 Lưu thay đổi vào file JSON",
+            command=self._on_pubmgr_save_video_edits,
+            state=tk.DISABLED,
+        )
+        self.btn_pubmgr_save.pack(side=tk.LEFT, padx=(0, 8))
+        self.btn_pubmgr_copy_fb = ttk.Button(
+            r6,
+            text="📋 Copy Facebook",
+            command=lambda: self._on_pubmgr_copy_content("facebook"),
+            state=tk.DISABLED,
+        )
+        self.btn_pubmgr_copy_fb.pack(side=tk.RIGHT, padx=(4, 0))
+        self.btn_pubmgr_copy_tt = ttk.Button(
+            r6,
+            text="📋 Copy TikTok",
+            command=lambda: self._on_pubmgr_copy_content("tiktok"),
+            state=tk.DISABLED,
+        )
+        self.btn_pubmgr_copy_tt.pack(side=tk.RIGHT, padx=2)
+        self.btn_pubmgr_copy_yt = ttk.Button(
+            r6,
+            text="📋 Copy YouTube",
+            command=lambda: self._on_pubmgr_copy_content("youtube"),
+            state=tk.DISABLED,
+        )
+        self.btn_pubmgr_copy_yt.pack(side=tk.RIGHT, padx=2)
 
     # ------------------------------------------------------------------
     # Logging & Helpers
@@ -1868,11 +2831,34 @@ class H3DirectorApp:
         )
 
     def _open_path(self, path: pathlib.Path) -> None:
-        path.mkdir(parents=True, exist_ok=True)
+        target = pathlib.Path(path)
         try:
-            os.startfile(str(path))
+            if not target.is_file():
+                target.mkdir(parents=True, exist_ok=True)
+            os.startfile(str(target))
         except Exception as exc:
-            messagebox.showerror("Lỗi", f"Không thể mở thư mục:\n{exc}")
+            messagebox.showerror("Lỗi", f"Không thể mở đường dẫn:\n{target}\n\n{exc}")
+
+    def _reveal_in_explorer(self, path: pathlib.Path) -> None:
+        """Open file explorer pointing to `path` (selecting the exact file on Windows without playing it)."""
+        target = pathlib.Path(path)
+        try:
+            if target.is_file():
+                if os.name == "nt":
+                    subprocess.Popen(["explorer", "/select,", str(target.resolve())])
+                else:
+                    os.startfile(str(target.parent.resolve()))
+            elif target.is_dir():
+                os.startfile(str(target.resolve()))
+            elif target.parent.is_dir():
+                os.startfile(str(target.parent.resolve()))
+            else:
+                messagebox.showinfo(
+                    "Chưa có thư mục",
+                    f"Đường dẫn chưa tồn tại trên máy:\n{target}",
+                )
+        except Exception as exc:
+            messagebox.showerror("Lỗi mở đường dẫn", f"Không thể mở đường dẫn:\n{target}\n\n{exc}")
 
     # ------------------------------------------------------------------
     # Script Loading & Refreshing
@@ -6031,6 +7017,137 @@ class H3DirectorApp:
         self._rebuild_post_subs_from_clips()
         self._schedule_post_preview_update()
 
+    def _refresh_bgm_mood_presets(self) -> None:
+        presets = list_bgm_mood_folders(self.bgm_dir)
+        self._bgm_preset_paths = {label: str(p) for label, p in presets}
+        labels = tuple(self._bgm_preset_paths.keys())
+        if hasattr(self, "cmb_post_bgm_source"):
+            self.cmb_post_bgm_source["values"] = labels
+        if not self.var_post_bgm_source.get().strip() and labels:
+            self.var_post_bgm_source.set(labels[0])
+
+    def _on_post_tts_engine_changed(self, _event=None) -> None:
+        engine = TTS_ENGINE_PRESETS.get(self.var_post_tts_engine.get(), "vieneu")
+        if engine == "edge":
+            vals = tuple(EDGE_VOICE_PRESETS.keys())
+            pv_vals = (PV_VOICE_SAME_LABEL,) + vals
+            if hasattr(self, "cmb_post_tts_voice"):
+                self.cmb_post_tts_voice["values"] = vals
+            if hasattr(self, "cmb_post_tts_pv_voice"):
+                self.cmb_post_tts_pv_voice["values"] = pv_vals
+            if self.var_post_tts_voice.get() not in EDGE_VOICE_PRESETS:
+                self.var_post_tts_voice.set(vals[0])
+            if self.var_post_tts_pv_voice.get() not in pv_vals:
+                self.var_post_tts_pv_voice.set(PV_VOICE_SAME_LABEL)
+        else:
+            if len(self._vieneu_voice_map) <= 1:
+                self._vieneu_voice_map = load_vieneu_preset_voice_map()
+            vals = tuple(self._vieneu_voice_map.keys())
+            pv_vals = (PV_VOICE_SAME_LABEL,) + tuple(k for k in vals if k != VIENEU_AUTO_VOICE_LABEL)
+            if hasattr(self, "cmb_post_tts_voice"):
+                self.cmb_post_tts_voice["values"] = vals
+            if hasattr(self, "cmb_post_tts_pv_voice"):
+                self.cmb_post_tts_pv_voice["values"] = pv_vals
+            if self.var_post_tts_voice.get() not in self._vieneu_voice_map:
+                self.var_post_tts_voice.set(vals[0])
+            if self.var_post_tts_pv_voice.get() not in pv_vals:
+                self.var_post_tts_pv_voice.set(PV_VOICE_SAME_LABEL)
+
+    def _on_post_browse_tts_ref(self) -> None:
+        path = filedialog.askopenfilename(
+            title="Chọn file giọng mẫu (.wav/.mp3, dài 3–8 giây) để clone giọng",
+            initialdir=str(PROJECT_ROOT),
+            filetypes=[
+                ("Audio files", "*.wav *.mp3 *.flac *.ogg *.m4a"),
+                ("All files", "*.*"),
+            ],
+        )
+        if path:
+            self.var_post_tts_ref_audio.set(path)
+            self.var_post_tts_enabled.set(True)
+            self.var_post_tts_engine.set(TTS_ENGINE_LABEL_BY_KEY["vieneu"])
+            self._on_post_tts_engine_changed()
+
+    def _on_post_browse_bgm_file(self) -> None:
+        init_dir = str(self.bgm_dir if self.bgm_dir.is_dir() else PROJECT_ROOT)
+        path = filedialog.askopenfilename(
+            title="Chọn 1 file nhạc nền liền mạch (BGM)",
+            initialdir=init_dir,
+            filetypes=[
+                ("Audio files", "*.mp3 *.wav *.ogg *.m4a *.flac"),
+                ("All files", "*.*"),
+            ],
+        )
+        if path:
+            self.var_post_bgm_source.set(path)
+            self.var_post_bgm_enabled.set(True)
+
+    def _on_post_browse_bgm_dir(self) -> None:
+        init_dir = str(self.bgm_dir if self.bgm_dir.is_dir() else PROJECT_ROOT)
+        path = filedialog.askdirectory(
+            title="Chọn thư mục nhạc nền theo cảm xúc (tự bốc ngẫu nhiên mỗi tập 1 bài)",
+            initialdir=init_dir,
+        )
+        if path:
+            self.var_post_bgm_source.set(path)
+            self.var_post_bgm_enabled.set(True)
+
+    def _current_tts_dub_config(self) -> TtsDubConfig:
+        engine = TTS_ENGINE_PRESETS.get(self.var_post_tts_engine.get(), "vieneu")
+        voice_raw = self.var_post_tts_voice.get().strip()
+        pv_raw = self.var_post_tts_pv_voice.get().strip()
+        if engine == "edge":
+            voice = EDGE_VOICE_PRESETS.get(voice_raw, voice_raw or "vi-VN-NamMinhNeural")
+            pv_voice = (
+                ""
+                if (not pv_raw or pv_raw == PV_VOICE_SAME_LABEL)
+                else EDGE_VOICE_PRESETS.get(pv_raw, pv_raw)
+            )
+        else:
+            voice = self._vieneu_voice_map.get(voice_raw, voice_raw or "")
+            pv_voice = (
+                ""
+                if (not pv_raw or pv_raw == PV_VOICE_SAME_LABEL)
+                else self._vieneu_voice_map.get(pv_raw, pv_raw)
+            )
+        try:
+            speed = max(0.75, min(1.4, float(self.var_post_tts_speed.get() or 1.0)))
+        except (TypeError, ValueError):
+            speed = 1.0
+        try:
+            sfx_duck = max(0.0, min(1.0, float(self.var_post_sfx_duck.get() or 42.0) / 100.0))
+        except (TypeError, ValueError):
+            sfx_duck = 0.42
+        return TtsDubConfig(
+            enabled=bool(self.var_post_tts_enabled.get()),
+            engine=engine,
+            voice=voice,
+            pv_voice=pv_voice,
+            ref_audio_path=self.var_post_tts_ref_audio.get().strip(),
+            speed=speed,
+            sfx_duck_level=sfx_duck,
+            bgm_duck_level=0.40,
+        )
+
+    def _current_bgm_config(self) -> BgmConfig:
+        raw_src = self.var_post_bgm_source.get().strip()
+        resolved_src = self._bgm_preset_paths.get(raw_src, raw_src)
+        try:
+            vol = max(0.0, min(1.0, float(self.var_post_bgm_volume.get() or 22.0) / 100.0))
+        except (TypeError, ValueError):
+            vol = 0.22
+        try:
+            sfx_duck = max(0.0, min(1.0, float(self.var_post_sfx_duck.get() or 42.0) / 100.0))
+        except (TypeError, ValueError):
+            sfx_duck = 0.42
+        return BgmConfig(
+            enabled=bool(self.var_post_bgm_enabled.get()),
+            source_path=resolved_src,
+            volume=vol,
+            sfx_duck_during_speech=sfx_duck,
+            normalize_loudness=bool(self.var_post_normalize_audio.get()),
+        )
+
     def _on_post_sub_select(self, _event=None) -> None:
         sel = self.tree_post_subs.selection()
         if not sel:
@@ -6220,6 +7337,8 @@ class H3DirectorApp:
         self._post_running = busy
         if hasattr(self, "btn_post_render"):
             self.btn_post_render.configure(state=tk.DISABLED if busy else tk.NORMAL)
+        if hasattr(self, "btn_post_export_voice"):
+            self.btn_post_export_voice.configure(state=tk.DISABLED if busy else tk.NORMAL)
         if hasattr(self, "btn_post_cancel"):
             self.btn_post_cancel.configure(state=tk.NORMAL if busy else tk.DISABLED)
 
@@ -6236,6 +7355,72 @@ class H3DirectorApp:
             count = export_srt(self.script_data, srt_path)
         self.log(f"[Hậu kỳ] Đã xuất {count} dòng VietSub đồng bộ -> {srt_path}")
         messagebox.showinfo("Xuất phụ đề", f"Đã xuất {count} dòng VietSub:\n{srt_path}")
+
+    def _on_post_export_voice_only(self) -> None:
+        if self._post_running:
+            return
+        entries = list(self._post_subs)
+        if not entries and self._post_clips:
+            entries, _ = build_timeline_subtitles(self._post_clips, use_actual_duration=True)
+        if not entries:
+            messagebox.showwarning(
+                "Chưa có phụ đề",
+                "Không có dòng VietSub/.SRT nào để tạo file giọng đọc.",
+            )
+            return
+
+        ready = [c for c in self._post_clips if c.include and c.video_path.is_file()]
+        total_dur = 0.0
+        for c in ready:
+            try:
+                total_dur += float(probe_video_info(c.video_path).get("duration") or 0.0)
+            except Exception:
+                total_dur += float(c.nominal_duration or 0.0)
+
+        out_raw = self.var_post_output_path.get().strip()
+        base_mp4 = pathlib.Path(out_raw) if out_raw else self._default_post_output_path()
+        default_wav = base_mp4.with_name(f"{base_mp4.stem}_voice.wav")
+        path = filedialog.asksaveasfilename(
+            title="Lưu file audio chỉ có giọng đọc (.wav)",
+            initialdir=str(default_wav.parent),
+            initialfile=default_wav.name,
+            defaultextension=".wav",
+            filetypes=[("WAV Audio (48kHz PCM)", "*.wav"), ("All files", "*.*")],
+        )
+        if not path:
+            return
+
+        out_wav = pathlib.Path(path)
+        tts_cfg = self._current_tts_dub_config()
+        self.post_cancel_event.clear()
+        self._set_post_running_ui(True)
+        self._set_progress(0.0, f"🎙️ Đang tạo file giọng đọc ({tts_cfg.engine})...")
+        self.log(f"[Hậu kỳ] Bắt đầu xuất riêng file giọng đọc ({tts_cfg.engine}) -> {out_wav}")
+
+        def _worker() -> None:
+            ok, msg = export_voice_only_wav(
+                entries,
+                out_wav,
+                tts_cfg,
+                total_duration_sec=total_dur,
+                cache_dir=out_wav.parent / "_tts_cache",
+                on_progress=self._set_progress,
+                cancel_event=self.post_cancel_event,
+            )
+
+            def _finish() -> None:
+                self._set_post_running_ui(False)
+                self.log(msg)
+                if ok:
+                    messagebox.showinfo("Đã xuất file giọng đọc", msg)
+                else:
+                    self._set_progress(0.0, "Xuất giọng dừng / lỗi")
+                    if not self.post_cancel_event.is_set():
+                        messagebox.showerror("Lỗi xuất file giọng đọc", msg)
+
+            self.root.after(0, _finish)
+
+        threading.Thread(target=_worker, daemon=True).start()
 
     def _on_post_assemble_video(self) -> None:
         if self._post_running:
@@ -6282,6 +7467,18 @@ class H3DirectorApp:
         style = self._current_subtitle_style()
         title_style = build_item_title_style(style)
         crf = self._current_post_crf()
+        tts_cfg = self._current_tts_dub_config()
+        bgm_cfg = self._current_bgm_config()
+        voice_wav_out = (
+            out_mp4.with_name(f"{out_mp4.stem}_voice.wav")
+            if (tts_cfg.enabled and bool(self.var_post_export_voice_wav.get()))
+            else None
+        )
+        novoice_wav_out = (
+            out_mp4.with_name(f"{out_mp4.stem}_novoice.wav")
+            if bool(self.var_post_export_voice_wav.get())
+            else None
+        )
 
         if self.var_post_sub_source.get() == "srt" or missing:
             if self.var_post_sub_source.get() == "srt":
@@ -6299,6 +7496,10 @@ class H3DirectorApp:
             overlay_tags.append("gắn cứng VietSub")
         if show_item_title:
             overlay_tags.append("hiện tên vật phẩm phía trên")
+        if tts_cfg.enabled:
+            overlay_tags.append(f"lồng tiếng {tts_cfg.engine}")
+        if bgm_cfg.enabled and bgm_cfg.source_path:
+            overlay_tags.append("nhạc nền liền mạch")
         if fade_out_sec > 0.0:
             overlay_tags.append(f"fade-out nhạc {fade_out_sec:g}s cuối mỗi cảnh")
         overlay_note = " + ".join(overlay_tags) if overlay_tags else "không gắn sub"
@@ -6314,8 +7515,12 @@ class H3DirectorApp:
                 show_item_title=show_item_title,
                 item_title_style=title_style,
                 export_srt_path=srt_out,
+                export_voice_wav_path=voice_wav_out,
+                export_novoice_wav_path=novoice_wav_out,
                 clip_audio_fade_out_sec=fade_out_sec,
                 clip_audio_fade_in_sec=fade_in_sec,
+                tts_config=tts_cfg,
+                bgm_config=bgm_cfg,
                 crf=crf,
                 on_progress=self._set_progress,
                 cancel_event=self.post_cancel_event,
@@ -6325,7 +7530,12 @@ class H3DirectorApp:
                 self._set_post_running_ui(False)
                 self.log(msg)
                 if ok:
-                    self._post_last_output = out_mp4
+                    actual_out = out_mp4
+                    if " -> " in msg:
+                        cand = pathlib.Path(msg.rsplit(" -> ", 1)[-1].strip())
+                        if cand.is_file():
+                            actual_out = cand
+                    self._post_last_output = actual_out
                     self.notifier.notify_complete(
                         title="Ghép video & VietSub hoàn tất",
                         details=msg,
@@ -6607,6 +7817,14 @@ class H3DirectorApp:
             summary_parts.append(f"✗ {len(load_errors)} file lỗi đọc JSON")
         self.var_batch_summary.set("  |  ".join(summary_parts))
 
+    def _on_toggle_batch_auto_merge(self) -> None:
+        if self.var_batch_auto_merge.get():
+            self.var_batch_auto_merge_dub_nosub.set(False)
+
+    def _on_toggle_batch_auto_merge_dub_nosub(self) -> None:
+        if self.var_batch_auto_merge_dub_nosub.get():
+            self.var_batch_auto_merge.set(False)
+
     def _on_start_batch_production(self) -> None:
         if self.is_running:
             return
@@ -6620,7 +7838,9 @@ class H3DirectorApp:
         overwrite_done = bool(self.var_overwrite_done.get())
         auto_assets = bool(self.var_batch_auto_assets.get())
         continue_on_error = bool(self.var_batch_continue_on_error.get())
-        auto_merge = bool(self.var_batch_auto_merge.get())
+        auto_merge_sub = bool(self.var_batch_auto_merge.get())
+        auto_merge_dub_nosub = bool(self.var_batch_auto_merge_dub_nosub.get())
+        auto_merge = auto_merge_sub or auto_merge_dub_nosub
 
         force_last = True if bool(self.var_batch_asmr_last_frame.get()) else None
         rand_dur = (5.0, 10.0) if bool(self.var_batch_random_duration.get()) else None
@@ -6700,11 +7920,16 @@ class H3DirectorApp:
                 return
 
         settings = self._current_render_settings()
-        burn_sub = bool(self.var_post_burn_sub.get())
+        burn_sub = False if auto_merge_dub_nosub else bool(self.var_post_burn_sub.get())
         show_item_title = bool(self.var_batch_show_item_title.get())
         auto_srt = bool(self.var_post_auto_srt.get())
         sub_style = self._current_subtitle_style()
         post_crf = self._current_post_crf()
+        tts_cfg = self._current_tts_dub_config()
+        if auto_merge_dub_nosub:
+            tts_cfg.enabled = True
+        bgm_cfg = self._current_bgm_config()
+        export_voice_wav = bool(self.var_post_export_voice_wav.get())
 
         self._start_batch_production_worker(
             plan=plan,
@@ -6718,6 +7943,9 @@ class H3DirectorApp:
             auto_srt=auto_srt,
             sub_style=sub_style,
             post_crf=post_crf,
+            tts_config=tts_cfg,
+            bgm_config=bgm_cfg,
+            export_voice_wav=export_voice_wav,
         )
 
     def _start_batch_production_worker(
@@ -6733,6 +7961,9 @@ class H3DirectorApp:
         auto_srt: bool,
         sub_style: SubtitleStyle,
         post_crf: int,
+        tts_config: TtsDubConfig | None = None,
+        bgm_config: BgmConfig | None = None,
+        export_voice_wav: bool = True,
     ) -> None:
         self.cancel_event.clear()
         self._set_running_ui(True)
@@ -6959,6 +8190,7 @@ class H3DirectorApp:
                         # Background sequential CPU merge worker so GPUs never stall for PyAV post-processing
                         merge_queue: queue.Queue[int | None] = queue.Queue()
                         merge_thread: threading.Thread | None = None
+                        batch_bgm_used: set[pathlib.Path] = set()
 
                         def _merge_script_ctx(script_idx: int) -> None:
                             ctx = script_contexts[script_idx]
@@ -7028,17 +8260,28 @@ class H3DirectorApp:
                                 eff_fade_in = 0.0
                             if eff_fade_out > 0.0 and eff_fade_in <= 0.0:
                                 eff_fade_in = 0.35
-                            suffix = (
-                                "_vietsub_full.mp4"
-                                if (burn_sub or eff_show_title)
-                                else "_merged.mp4"
-                            )
+                            if burn_sub or eff_show_title:
+                                suffix = "_vietsub_full.mp4"
+                            elif tts_config and tts_config.enabled:
+                                suffix = "_dub_nosub.mp4"
+                            else:
+                                suffix = "_merged.mp4"
                             out_mp4 = (
                                 self.outputs_dir
                                 / item.project_id
                                 / f"{item.project_id}{suffix}"
                             )
                             srt_out = out_mp4.with_suffix(".srt") if auto_srt else None
+                            voice_wav_out = (
+                                out_mp4.with_name(f"{out_mp4.stem}_voice.wav")
+                                if (tts_config and tts_config.enabled and export_voice_wav)
+                                else None
+                            )
+                            novoice_wav_out = (
+                                out_mp4.with_name(f"{out_mp4.stem}_novoice.wav")
+                                if export_voice_wav
+                                else None
+                            )
                             entries, _ = build_timeline_subtitles(
                                 ready_clips, use_actual_duration=True
                             )
@@ -7051,8 +8294,13 @@ class H3DirectorApp:
                                 show_item_title=eff_show_title,
                                 item_title_style=build_item_title_style(sub_style),
                                 export_srt_path=srt_out,
+                                export_voice_wav_path=voice_wav_out,
+                                export_novoice_wav_path=novoice_wav_out,
                                 clip_audio_fade_out_sec=eff_fade_out,
                                 clip_audio_fade_in_sec=eff_fade_in,
+                                tts_config=tts_config,
+                                bgm_config=bgm_config,
+                                bgm_used_tracks=batch_bgm_used,
                                 crf=post_crf,
                                 cancel_event=self.cancel_event,
                             )
@@ -7449,6 +8697,1217 @@ class H3DirectorApp:
                 self.root.after(0, lambda: self._set_running_ui(False))
 
         threading.Thread(target=_coordinator, daemon=True).start()
+
+    # ------------------------------------------------------------------
+    # Tab 7: Script & Video Catalog (`kich-ban/`)
+    # ------------------------------------------------------------------
+    def _on_notebook_tab_changed(self, _event=None) -> None:
+        try:
+            selected = self.notebook.select()
+        except Exception:
+            return
+        if selected == str(self.tab_catalog) and self.catalog_snapshot is None:
+            self.refresh_catalog_tab(async_scan=True)
+        elif selected == str(self.tab_pubmgr) and self.pubmgr_snapshot is None:
+            self.refresh_publish_manager_tab(async_scan=True)
+
+    def _on_browse_catalog_root(self) -> None:
+        cur = pathlib.Path(self.var_catalog_root.get().strip() or self.catalog_root)
+        init_dir = str(cur) if cur.is_dir() else str(PROJECT_ROOT)
+        chosen = filedialog.askdirectory(title="Chọn thư mục chứa kịch bản JSON", initialdir=init_dir)
+        if not chosen:
+            return
+        self.catalog_root = pathlib.Path(chosen)
+        self.var_catalog_root.set(str(self.catalog_root))
+        self.catalog_selected_folder = ""
+        self.refresh_catalog_tab(async_scan=True)
+
+    def refresh_catalog_tab(self, *, async_scan: bool = True) -> None:
+        """Scan `kich-ban/` and `outputs/` metadata (optionally in background thread)."""
+        root_str = self.var_catalog_root.get().strip()
+        scripts_root = pathlib.Path(root_str) if root_str else self.catalog_root
+        self.catalog_root = scripts_root
+        outputs_dir = self.outputs_dir
+
+        publish_dir = self.catalog_publish_dir
+
+        if not async_scan:
+            snap = scan_scripts_catalog(scripts_root, outputs_dir, publish_dir=publish_dir)
+            self._apply_catalog_snapshot(snap)
+            return
+
+        if self._catalog_scanning:
+            return
+        self._catalog_scanning = True
+        self.var_catalog_summary.set(f"⏳ Đang quét thư mục kịch bản {scripts_root} ...")
+        try:
+            self.btn_catalog_rescan.configure(state=tk.DISABLED)
+        except Exception:
+            pass
+
+        def _worker() -> None:
+            try:
+                snap = scan_scripts_catalog(scripts_root, outputs_dir, publish_dir=publish_dir)
+                self.root.after(0, lambda s=snap: self._on_catalog_scan_done(s, None))
+            except Exception as exc:
+                self.root.after(0, lambda e=exc: self._on_catalog_scan_done(None, e))
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def _on_catalog_scan_done(
+        self, snapshot: ScriptCatalogSnapshot | None, error: Exception | None
+    ) -> None:
+        self._catalog_scanning = False
+        try:
+            self.btn_catalog_rescan.configure(state=tk.NORMAL)
+        except Exception:
+            pass
+        if error is not None or snapshot is None:
+            self.var_catalog_summary.set(f"⚠ Lỗi quét thư mục kịch bản: {error}")
+            return
+        self._apply_catalog_snapshot(snapshot)
+
+    def _apply_catalog_snapshot(self, snapshot: ScriptCatalogSnapshot) -> None:
+        self.catalog_snapshot = snapshot
+        prev_folder = self.catalog_selected_folder
+        if prev_folder not in snapshot.folders:
+            prev_folder = ""
+        self.catalog_selected_folder = prev_folder
+
+        # Rebuild folder hierarchy tree
+        for iid in self.tree_catalog_folders.get_children():
+            self.tree_catalog_folders.delete(iid)
+
+        iid_by_folder: dict[str, str] = {}
+        for folder_rel, node in snapshot.folders.items():
+            iid = "__ROOT__" if folder_rel == "" else f"dir::{folder_rel}"
+            parent_iid = ""
+            if node.parent_rel is not None:
+                parent_iid = iid_by_folder.get(node.parent_rel, "__ROOT__")
+            label = node.name if folder_rel == "" else f"📁 {node.name}"
+            if node.total_scripts == 0:
+                tag = "folder_empty"
+            elif node.completed_scripts >= node.total_scripts:
+                tag = "folder_all_done"
+            elif node.completed_scripts > 0 or node.in_progress_scripts > 0:
+                tag = "folder_partial"
+            else:
+                tag = "folder_empty"
+            # Expand root and top-level topic folders by default
+            is_open = folder_rel == "" or ("/" not in folder_rel)
+            self.tree_catalog_folders.insert(
+                parent_iid,
+                tk.END,
+                iid=iid,
+                text=label,
+                values=(node.summary_badge,),
+                open=is_open,
+                tags=(tag,),
+            )
+            iid_by_folder[folder_rel] = iid
+
+        sel_iid = iid_by_folder.get(prev_folder, "__ROOT__")
+        if self.tree_catalog_folders.exists(sel_iid):
+            self.tree_catalog_folders.selection_set(sel_iid)
+            self.tree_catalog_folders.see(sel_iid)
+
+        self._apply_catalog_filters()
+
+    def _on_catalog_folder_select(self, _event=None) -> None:
+        sel = self.tree_catalog_folders.selection()
+        if not sel:
+            return
+        iid = sel[0]
+        self.catalog_selected_folder = "" if iid == "__ROOT__" else iid.removeprefix("dir::")
+        self._apply_catalog_filters()
+
+    def _apply_catalog_filters(self) -> None:
+        snap = self.catalog_snapshot
+        if snap is None:
+            return
+
+        status_key = CATALOG_STATUS_KEY_BY_LABEL.get(
+            self.var_catalog_status_filter.get(), "all"
+        )
+        publish_key = CATALOG_PUBLISH_KEY_BY_LABEL.get(
+            self.var_catalog_publish_filter.get(), "all"
+        )
+        query = self.var_catalog_search.get()
+        filtered = filter_catalog_entries(
+            snap.entries,
+            folder_rel=self.catalog_selected_folder,
+            status_filter=status_key,
+            publish_filter=publish_key,
+            search_query=query,
+        )
+
+        prev_path = (
+            self.catalog_selected_entry.script_path
+            if self.catalog_selected_entry is not None
+            else None
+        )
+        for iid in self.tree_catalog_scripts.get_children():
+            self.tree_catalog_scripts.delete(iid)
+        self.catalog_entry_by_iid.clear()
+
+        restored_iid: str | None = None
+        for idx, entry in enumerate(filtered):
+            iid = f"sc_{idx}"
+            self.catalog_entry_by_iid[iid] = entry
+            self.tree_catalog_scripts.insert(
+                "",
+                tk.END,
+                iid=iid,
+                values=(
+                    entry.script_path.name,
+                    entry.title,
+                    entry.aspect_ratio or "—",
+                    entry.progress_text,
+                    entry.reached_scene_text,
+                    entry.merged_text,
+                    entry.publish.display_label,
+                    entry.status_label,
+                ),
+                tags=(entry.status_key,),
+            )
+            if prev_path is not None and entry.script_path == prev_path:
+                restored_iid = iid
+
+        folder_node = snap.folders.get(self.catalog_selected_folder)
+        folder_name = self.catalog_selected_folder or snap.scripts_root.name
+        if folder_node is not None:
+            self.var_catalog_summary.set(
+                f"📂 {folder_name}  |  Hiển thị {len(filtered)}/{folder_node.total_scripts} kịch bản  •  "
+                f"✅ {folder_node.merged_scripts} đã ghép dài  •  "
+                f"🎬 {folder_node.shots_done_scripts} đủ cảnh  •  "
+                f"⏳ {folder_node.in_progress_scripts} dở  •  "
+                f"📣 {folder_node.published_scripts} đã đăng  •  "
+                f"📤 {folder_node.queued_scripts} trong gói  "
+                f"(Quét lúc {snap.scanned_at})"
+            )
+
+        if restored_iid is not None:
+            self.tree_catalog_scripts.selection_set(restored_iid)
+            self.tree_catalog_scripts.see(restored_iid)
+            self._render_catalog_entry_detail(self.catalog_entry_by_iid[restored_iid])
+        elif filtered:
+            first_iid = "sc_0"
+            self.tree_catalog_scripts.selection_set(first_iid)
+            self._render_catalog_entry_detail(self.catalog_entry_by_iid[first_iid])
+        else:
+            self._render_catalog_entry_detail(None)
+
+    def _get_selected_catalog_entries(self) -> list[ScriptCatalogEntry]:
+        out: list[ScriptCatalogEntry] = []
+        for iid in self.tree_catalog_scripts.selection():
+            entry = self.catalog_entry_by_iid.get(iid)
+            if entry is not None:
+                out.append(entry)
+        return out
+
+    def _on_catalog_script_select(self, _event=None) -> None:
+        selected = self._get_selected_catalog_entries()
+        self._render_catalog_entry_detail(selected[0] if selected else None)
+
+    def _render_catalog_entry_detail(self, entry: ScriptCatalogEntry | None) -> None:
+        self.catalog_selected_entry = entry
+        for iid in self.tree_catalog_shots.get_children():
+            self.tree_catalog_shots.delete(iid)
+
+        self.btn_catalog_open_shot.configure(state=tk.DISABLED)
+        self.btn_catalog_play_shot.configure(state=tk.DISABLED)
+
+        if entry is None:
+            self.var_catalog_detail_info.set(
+                "Chọn một kịch bản ở bảng trên để xem đã tạo đến phân cảnh nào và mở đường dẫn video."
+            )
+            for btn in (
+                self.btn_catalog_open_path,
+                self.btn_catalog_play_merged,
+                self.btn_catalog_copy_path,
+                self.btn_catalog_open_tab3,
+                self.btn_catalog_send_batch,
+                self.btn_catalog_open_json,
+                self.btn_catalog_mark_pub_all,
+                self.btn_catalog_edit_pub,
+                self.btn_catalog_export_pub,
+            ):
+                btn.configure(state=tk.DISABLED)
+            return
+
+        has_target = entry.best_video_target() is not None
+        has_merged = bool(entry.latest_merged_video and entry.latest_merged_video.is_file())
+        self.btn_catalog_open_path.configure(state=tk.NORMAL if has_target else tk.DISABLED)
+        self.btn_catalog_play_merged.configure(state=tk.NORMAL if has_merged else tk.DISABLED)
+        self.btn_catalog_copy_path.configure(state=tk.NORMAL)
+        self.btn_catalog_open_tab3.configure(state=tk.NORMAL)
+        self.btn_catalog_send_batch.configure(state=tk.NORMAL)
+        self.btn_catalog_open_json.configure(state=tk.NORMAL)
+        self.btn_catalog_mark_pub_all.configure(state=tk.NORMAL)
+        self.btn_catalog_edit_pub.configure(state=tk.NORMAL)
+        self.btn_catalog_export_pub.configure(state=tk.NORMAL)
+
+        if entry.merged_videos:
+            mv_list = ", ".join(
+                f"{mv.path.name} ({format_size_mb(mv.size_bytes)})"
+                for mv in entry.merged_videos[:3]
+            )
+            if len(entry.merged_videos) > 3:
+                mv_list += f" (+{len(entry.merged_videos) - 3} bản)"
+            merged_line = f"Video hoàn chỉnh: {mv_list}"
+        else:
+            merged_line = "Video hoàn chỉnh: Chưa ghép"
+
+        self.var_catalog_detail_info.set(
+            f"Project ID: {entry.project_id}  |  {entry.reached_scene_text}  |  {merged_line}\n"
+            f"Đăng đa kênh: {entry.publish.detail_summary}  |  Output: {entry.output_dir}"
+        )
+
+        for sh in entry.shots:
+            if sh.exists and sh.video_path is not None:
+                st_text = "✅ Đã có video"
+                file_text = f"{sh.video_path.name} ({format_size_mb(sh.size_bytes)})"
+                tag = "shot_done"
+            elif sh.status == "error":
+                st_text = "❌ Lỗi render"
+                file_text = "—"
+                tag = "shot_error"
+            else:
+                st_text = "⬜ Chưa tạo"
+                file_text = "—"
+                tag = "shot_pending"
+            self.tree_catalog_shots.insert(
+                "",
+                tk.END,
+                iid=f"sh_{sh.index}",
+                values=(
+                    sh.index,
+                    sh.shot_id,
+                    sh.title,
+                    f"{sh.duration:g}s" if sh.duration > 0 else "—",
+                    st_text,
+                    file_text,
+                    sh.updated_at or "—",
+                ),
+                tags=(tag,),
+            )
+
+    def _get_selected_catalog_shot(self):
+        entry = self.catalog_selected_entry
+        if entry is None:
+            return None
+        sel = self.tree_catalog_shots.selection()
+        if not sel:
+            return None
+        try:
+            idx = int(sel[0].removeprefix("sh_"))
+        except ValueError:
+            return None
+        if 1 <= idx <= len(entry.shots):
+            return entry.shots[idx - 1]
+        return None
+
+    def _on_catalog_shot_select(self, _event=None) -> None:
+        sh = self._get_selected_catalog_shot()
+        has_file = bool(sh and sh.exists and sh.video_path and sh.video_path.is_file())
+        self.btn_catalog_open_shot.configure(state=tk.NORMAL if has_file else tk.DISABLED)
+        self.btn_catalog_play_shot.configure(state=tk.NORMAL if has_file else tk.DISABLED)
+
+    def _on_catalog_open_selected_folder(self) -> None:
+        base = pathlib.Path(self.var_catalog_root.get().strip() or self.catalog_root)
+        target = base / self.catalog_selected_folder if self.catalog_selected_folder else base
+        self._open_path(target)
+
+    def _on_catalog_open_video_path(self) -> None:
+        entry = self.catalog_selected_entry
+        if entry is None:
+            return
+        target = entry.best_video_target()
+        if target is None:
+            messagebox.showinfo(
+                "Chưa có video",
+                f"Kịch bản '{entry.script_path.name}' chưa tạo phân cảnh video nào.\n"
+                f"Thư mục dự kiến sau khi render:\n{entry.output_dir}",
+            )
+            return
+        self._reveal_in_explorer(target)
+
+    def _on_catalog_play_merged_video(self) -> None:
+        entry = self.catalog_selected_entry
+        if entry is None or not entry.latest_merged_video or not entry.latest_merged_video.is_file():
+            messagebox.showinfo("Chưa có video ghép", "Kịch bản này chưa có file video hoàn chỉnh.")
+            return
+        try:
+            os.startfile(str(entry.latest_merged_video))
+        except Exception as exc:
+            messagebox.showerror("Lỗi mở video", f"Không thể phát file:\n{exc}")
+
+    def _on_catalog_copy_video_path(self) -> None:
+        entry = self.catalog_selected_entry
+        if entry is None:
+            return
+        target = entry.best_video_target() or entry.output_dir
+        self.root.clipboard_clear()
+        self.root.clipboard_append(str(target))
+        self.log(f"[Quản lý Kịch bản] Đã copy đường dẫn: {target}")
+
+    def _on_catalog_open_shot_path(self) -> None:
+        sh = self._get_selected_catalog_shot()
+        if sh is None or not sh.exists or sh.video_path is None or not sh.video_path.is_file():
+            messagebox.showinfo("Chưa có video", "Phân cảnh này chưa có file video đã render.")
+            return
+        self._reveal_in_explorer(sh.video_path)
+
+    def _on_catalog_play_shot_video(self) -> None:
+        sh = self._get_selected_catalog_shot()
+        if sh is None or not sh.exists or sh.video_path is None or not sh.video_path.is_file():
+            messagebox.showinfo("Chưa có video", "Phân cảnh này chưa có file video đã render.")
+            return
+        try:
+            os.startfile(str(sh.video_path))
+        except Exception as exc:
+            messagebox.showerror("Lỗi mở video", f"Không thể phát file:\n{exc}")
+
+    def _on_catalog_open_json_path(self) -> None:
+        entry = self.catalog_selected_entry
+        if entry is None:
+            return
+        self._reveal_in_explorer(entry.script_path)
+
+    def _on_catalog_open_in_editor(self) -> None:
+        entry = self.catalog_selected_entry
+        if entry is None:
+            return
+        self.load_script_file(entry.script_path)
+        self.notebook.select(self.tab_shots)
+
+    def _on_catalog_send_to_batch(self) -> None:
+        selected = self._get_selected_catalog_entries()
+        if not selected:
+            return
+        paths = [e.script_path for e in selected if e.script_path.is_file()]
+        if not paths:
+            return
+        added = self.add_batch_script_paths(paths)
+        self.notebook.select(self.tab_batch)
+        self.log(
+            f"[Quản lý Kịch bản] Đã đưa {len(paths)} kịch bản (thêm mới {added}) sang Tab 6 Sản xuất hàng loạt."
+        )
+
+    def _on_catalog_mark_published_all(self) -> None:
+        selected = self._get_selected_catalog_entries()
+        if not selected:
+            return
+        pids = [e.project_id for e in selected]
+        update_publish_status(
+            self.catalog_publish_dir,
+            pids,
+            tiktok=True,
+            youtube=True,
+            facebook=True,
+        )
+        self.log(
+            f"[Đăng đa kênh] Đã đánh dấu ĐÃ ĐĂNG ĐỦ 3 KÊNH (TT·YT·FB) cho {len(pids)} kịch bản."
+        )
+        self.refresh_catalog_tab(async_scan=False)
+
+    def _on_catalog_edit_publish_dialog(self) -> None:
+        selected = self._get_selected_catalog_entries()
+        if not selected:
+            return
+        first = selected[0]
+        dlg = tk.Toplevel(self.root)
+        dlg.title(f"Cập nhật trạng thái đăng đa kênh ({len(selected)} kịch bản)")
+        dlg.transient(self.root)
+        dlg.grab_set()
+        dlg.resizable(False, False)
+
+        frm = ttk.Frame(dlg, padding=14)
+        frm.pack(fill=tk.BOTH, expand=True)
+
+        header = (
+            f"Kịch bản: {first.script_path.name} ({first.project_id})"
+            if len(selected) == 1
+            else f"Đang chọn {len(selected)} kịch bản cùng lúc"
+        )
+        ttk.Label(frm, text=header, font=("Segoe UI", 9, "bold")).pack(anchor=tk.W, pady=(0, 8))
+
+        var_tt = tk.BooleanVar(value=first.publish.tiktok)
+        var_yt = tk.BooleanVar(value=first.publish.youtube)
+        var_fb = tk.BooleanVar(value=first.publish.facebook)
+        var_note = tk.StringVar(value=first.publish.note if len(selected) == 1 else "")
+
+        ttk.Checkbutton(frm, text="🎵 Đã đăng lên TikTok", variable=var_tt).pack(anchor=tk.W, pady=2)
+        ttk.Checkbutton(frm, text="▶ Đã đăng lên YouTube Shorts", variable=var_yt).pack(anchor=tk.W, pady=2)
+        ttk.Checkbutton(frm, text="📘 Đã đăng lên Facebook Reels", variable=var_fb).pack(anchor=tk.W, pady=2)
+
+        ttk.Label(frm, text="Ghi chú (tùy chọn):").pack(anchor=tk.W, pady=(8, 2))
+        ttk.Entry(frm, textvariable=var_note, width=42).pack(fill=tk.X, pady=(0, 10))
+
+        btn_row = ttk.Frame(frm)
+        btn_row.pack(fill=tk.X)
+
+        def _save(clear_all: bool = False) -> None:
+            pids = [e.project_id for e in selected]
+            if clear_all:
+                update_publish_status(
+                    self.catalog_publish_dir,
+                    pids,
+                    tiktok=False,
+                    youtube=False,
+                    facebook=False,
+                    note="",
+                )
+            else:
+                update_publish_status(
+                    self.catalog_publish_dir,
+                    pids,
+                    tiktok=bool(var_tt.get()),
+                    youtube=bool(var_yt.get()),
+                    facebook=bool(var_fb.get()),
+                    note=var_note.get(),
+                )
+            dlg.destroy()
+            self.refresh_catalog_tab(async_scan=False)
+
+        ttk.Button(btn_row, text="💾 Lưu trạng thái", command=lambda: _save(False)).pack(
+            side=tk.LEFT, padx=(0, 6)
+        )
+        ttk.Button(btn_row, text="🧹 Bỏ đánh dấu", command=lambda: _save(True)).pack(
+            side=tk.LEFT, padx=(0, 6)
+        )
+        ttk.Button(btn_row, text="Hủy", command=dlg.destroy).pack(side=tk.RIGHT)
+
+    def _on_catalog_export_publish_json(self) -> None:
+        selected = self._get_selected_catalog_entries()
+        if not selected:
+            return
+        self.catalog_publish_dir.mkdir(parents=True, exist_ok=True)
+        folder_slug = re.sub(
+            r"[^a-zA-Z0-9_-]+",
+            "-",
+            self.catalog_selected_folder or "da-kenh",
+        ).strip("-").lower() or "da-kenh"
+        default_name = f"{folder_slug}-{datetime.datetime.now().strftime('%Y%m%d-%H%M')}.json"
+        save_path = filedialog.asksaveasfilename(
+            title="Lưu file JSON Đăng đa kênh (TikTok · YouTube · Facebook)",
+            initialdir=str(self.catalog_publish_dir),
+            initialfile=default_name,
+            defaultextension=".json",
+            filetypes=[("JSON files", "*.json"), ("All files", "*.*")],
+        )
+        if not save_path:
+            return
+        out_p, included, skipped = build_multi_platform_publish_json(
+            selected, pathlib.Path(save_path)
+        )
+        if not included:
+            out_p.unlink(missing_ok=True)
+            messagebox.showwarning(
+                "Chưa có video hoàn chỉnh",
+                "Các kịch bản đang chọn chưa có file video ghép hoàn chỉnh để xuất JSON đăng đa kênh.",
+            )
+            return
+        self.refresh_catalog_tab(async_scan=False)
+        if self.pubmgr_snapshot is not None:
+            self.refresh_publish_manager_tab(async_scan=False)
+        msg = f"Đã xuất {len(included)} video vào file:\n{out_p}"
+        if skipped:
+            msg += f"\n\nBỏ qua {len(skipped)} kịch bản chưa ghép video:\n• " + "\n• ".join(skipped[:8])
+        self.log(f"[Đăng đa kênh] Đã xuất {len(included)} video -> {out_p}")
+        messagebox.showinfo("Đã xuất file Đăng đa kênh", msg)
+
+    # ------------------------------------------------------------------
+    # Tab 8: Multi-Platform Publish Queue Manager (`DangDaKenh/`)
+    # ------------------------------------------------------------------
+    def _on_browse_pubmgr_dir(self) -> None:
+        cur = pathlib.Path(self.var_pubmgr_dir.get().strip() or self.pubmgr_dir)
+        init_dir = str(cur) if cur.is_dir() else str(PROJECT_ROOT)
+        chosen = filedialog.askdirectory(
+            title="Chọn thư mục chứa file JSON Đăng đa kênh (DangDaKenh)",
+            initialdir=init_dir,
+        )
+        if not chosen:
+            return
+        self.pubmgr_dir = pathlib.Path(chosen)
+        self.var_pubmgr_dir.set(str(self.pubmgr_dir))
+        self.pubmgr_selected_file = None
+        self.refresh_publish_manager_tab(async_scan=True)
+
+    def refresh_publish_manager_tab(
+        self,
+        *,
+        async_scan: bool = True,
+        select_filename: str | None = None,
+        select_video_index: int | None = None,
+    ) -> None:
+        """Scan `DangDaKenh/*.json` packages and publish history."""
+        dir_str = self.var_pubmgr_dir.get().strip()
+        pdir = pathlib.Path(dir_str) if dir_str else self.pubmgr_dir
+        self.pubmgr_dir = pdir
+
+        if not async_scan:
+            snap = scan_publish_directory(pdir)
+            self._apply_pubmgr_snapshot(
+                snap,
+                select_filename=select_filename,
+                select_video_index=select_video_index,
+            )
+            return
+
+        if self._pubmgr_scanning:
+            return
+        self._pubmgr_scanning = True
+        self.var_pubmgr_summary.set(f"⏳ Đang quét thư mục {pdir} ...")
+        try:
+            self.btn_pubmgr_rescan.configure(state=tk.DISABLED)
+        except Exception:
+            pass
+
+        def _worker() -> None:
+            try:
+                snap = scan_publish_directory(pdir)
+                self.root.after(
+                    0,
+                    lambda s=snap: self._on_pubmgr_scan_done(
+                        s, None, select_filename=select_filename, select_video_index=select_video_index
+                    ),
+                )
+            except Exception as exc:
+                self.root.after(0, lambda e=exc: self._on_pubmgr_scan_done(None, e))
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def _on_pubmgr_scan_done(
+        self,
+        snapshot: PublishManagerSnapshot | None,
+        error: Exception | None,
+        *,
+        select_filename: str | None = None,
+        select_video_index: int | None = None,
+    ) -> None:
+        self._pubmgr_scanning = False
+        try:
+            self.btn_pubmgr_rescan.configure(state=tk.NORMAL)
+        except Exception:
+            pass
+        if error is not None or snapshot is None:
+            self.var_pubmgr_summary.set(f"⚠ Lỗi quét thư mục DangDaKenh: {error}")
+            return
+        self._apply_pubmgr_snapshot(
+            snapshot,
+            select_filename=select_filename,
+            select_video_index=select_video_index,
+        )
+
+    def _apply_pubmgr_snapshot(
+        self,
+        snapshot: PublishManagerSnapshot,
+        *,
+        select_filename: str | None = None,
+        select_video_index: int | None = None,
+    ) -> None:
+        self.pubmgr_snapshot = snapshot
+        prev_name = select_filename or (
+            self.pubmgr_selected_file.filename if self.pubmgr_selected_file else ""
+        )
+
+        for iid in self.tree_pubmgr_files.get_children():
+            self.tree_pubmgr_files.delete(iid)
+        self.pubmgr_file_by_iid.clear()
+
+        total_pkgs = len(snapshot.queue_files)
+        total_vids = sum(q.total_videos for q in snapshot.queue_files)
+        total_missing = sum(q.missing_videos for q in snapshot.queue_files)
+        total_pub_all = sum(q.published_all_count for q in snapshot.queue_files)
+        self.var_pubmgr_summary.set(
+            f"📦 {total_pkgs} gói JSON trong DangDaKenh | 🎬 {total_vids} video "
+            f"(✅ {total_pub_all} đã đăng đủ • ⬜ {total_vids - total_pub_all} chưa xong"
+            + (f" • ❌ {total_missing} thiếu file" if total_missing else "")
+            + f") • Quét lúc {snapshot.scanned_at}"
+        )
+
+        target_iid: str | None = None
+        for idx, qf in enumerate(snapshot.queue_files, start=1):
+            iid = f"pkg_{idx}"
+            self.pubmgr_file_by_iid[iid] = qf
+            if qf.error or qf.missing_videos > 0:
+                tag = "pkg_error"
+            elif qf.total_videos > 0 and qf.published_all_count >= qf.total_videos:
+                tag = "pkg_done"
+            elif qf.published_any_count > 0:
+                tag = "pkg_partial"
+            else:
+                tag = "pkg_todo"
+            self.tree_pubmgr_files.insert(
+                "",
+                tk.END,
+                iid=iid,
+                text=f"📄 {qf.filename}",
+                values=(str(qf.total_videos), qf.progress_badge),
+                tags=(tag,),
+            )
+            if prev_name and qf.filename == prev_name:
+                target_iid = iid
+
+        if target_iid is None and self.pubmgr_file_by_iid:
+            target_iid = next(iter(self.pubmgr_file_by_iid.keys()))
+
+        if target_iid and self.tree_pubmgr_files.exists(target_iid):
+            self.tree_pubmgr_files.selection_set(target_iid)
+            self.tree_pubmgr_files.see(target_iid)
+            self._on_pubmgr_file_select(select_video_index=select_video_index)
+        else:
+            self.pubmgr_selected_file = None
+            self.var_pubmgr_file_info.set(
+                "Chưa có file JSON gói đăng nào trong DangDaKenh (có thể xuất từ Tab 7)."
+            )
+            self._apply_pubmgr_video_filters()
+
+    def _on_pubmgr_file_select(
+        self, _event=None, *, select_video_index: int | None = None
+    ) -> None:
+        sel = self.tree_pubmgr_files.selection()
+        qf = self.pubmgr_file_by_iid.get(sel[0]) if sel else None
+        self.pubmgr_selected_file = qf
+
+        has_pkg = qf is not None
+        st_pkg = tk.NORMAL if has_pkg else tk.DISABLED
+        st_valid_pkg = tk.NORMAL if (qf is not None and not qf.error) else tk.DISABLED
+        self.btn_pubmgr_open_json.configure(state=st_pkg)
+        self.btn_pubmgr_validate.configure(state=st_pkg)
+        self.btn_pubmgr_pkg_cfg.configure(state=st_valid_pkg)
+
+        if qf is None:
+            self.var_pubmgr_file_info.set("Chọn một file JSON bên trái để xem danh sách video.")
+        elif qf.error:
+            self.var_pubmgr_file_info.set(f"⚠ {qf.filename}: {qf.error}")
+        else:
+            fb_def = (qf.defaults.get("facebook") or {}) if isinstance(qf.defaults, dict) else {}
+            fb_page = str(fb_def.get("pageName") or "—")
+            prof_txt = " | ".join(
+                f"{PUBLISH_PLATFORM_SHORT[k]}: {v}"
+                for k in ("tiktok", "youtube", "facebook")
+                if (v := qf.profiles.get(k))
+            )
+            self.var_pubmgr_file_info.set(
+                f"📄 {qf.filename} • Kênh: {qf.platforms_label} • Lịch: {qf.schedule_summary} "
+                f"• Page FB: {fb_page}"
+                + (f"\n👤 {prof_txt}" if prof_txt else "")
+            )
+
+        self._apply_pubmgr_video_filters(select_video_index=select_video_index)
+
+    def _apply_pubmgr_video_filters(self, *, select_video_index: int | None = None) -> None:
+        for iid in self.tree_pubmgr_videos.get_children():
+            self.tree_pubmgr_videos.delete(iid)
+        self.pubmgr_video_by_iid.clear()
+        self.pubmgr_selected_video = None
+
+        qf = self.pubmgr_selected_file
+        if qf is None or qf.error:
+            self._populate_pubmgr_editor(None)
+            self._update_pubmgr_video_action_buttons()
+            return
+
+        plat_key = PUBMGR_PLATFORM_KEY_BY_LABEL.get(self.var_pubmgr_platform_filter.get(), "all")
+        state_key = PUBMGR_STATE_KEY_BY_LABEL.get(self.var_pubmgr_state_filter.get(), "all")
+        query = self.var_pubmgr_search.get()
+
+        filtered = filter_publish_videos(
+            qf.videos,
+            platform_filter=plat_key,
+            state_filter=state_key,
+            search_query=query,
+        )
+
+        target_iid: str | None = None
+        for v in filtered:
+            iid = f"vid_{v.index}"
+            self.pubmgr_video_by_iid[iid] = v
+            if not v.video_exists:
+                tag = "vid_missing"
+            elif v.is_fully_published:
+                tag = "vid_pub_all"
+            elif v.is_any_published:
+                tag = "vid_pub_partial"
+            else:
+                tag = "vid_todo"
+            self.tree_pubmgr_videos.insert(
+                "",
+                tk.END,
+                iid=iid,
+                values=(
+                    str(v.index),
+                    v.video_id,
+                    v.title,
+                    v.file_status_label,
+                    v.platforms_label,
+                    v.mode_schedule_label,
+                    v.publish_status_label,
+                ),
+                tags=(tag,),
+            )
+            if select_video_index is not None and v.index == select_video_index:
+                target_iid = iid
+
+        if target_iid is None and filtered:
+            target_iid = f"vid_{filtered[0].index}"
+        if target_iid and self.tree_pubmgr_videos.exists(target_iid):
+            self.tree_pubmgr_videos.selection_set(target_iid)
+            self.tree_pubmgr_videos.see(target_iid)
+            self._on_pubmgr_video_select()
+        else:
+            self._populate_pubmgr_editor(None)
+            self._update_pubmgr_video_action_buttons()
+
+    def _get_selected_pubmgr_videos(self) -> list[PublishVideoItem]:
+        out: list[PublishVideoItem] = []
+        for iid in self.tree_pubmgr_videos.selection():
+            item = self.pubmgr_video_by_iid.get(iid)
+            if item is not None:
+                out.append(item)
+        return out
+
+    def _update_pubmgr_video_action_buttons(self) -> None:
+        selected = self._get_selected_pubmgr_videos()
+        has_any = bool(selected)
+        has_one = len(selected) == 1
+        first = selected[0] if selected else None
+        has_file = bool(first and first.video_exists and first.video_path)
+
+        self.btn_pubmgr_up.configure(state=tk.NORMAL if has_one else tk.DISABLED)
+        self.btn_pubmgr_down.configure(state=tk.NORMAL if has_one else tk.DISABLED)
+        self.btn_pubmgr_del.configure(state=tk.NORMAL if has_any else tk.DISABLED)
+        self.btn_pubmgr_open_vid.configure(
+            state=tk.NORMAL if (first and first.video_path is not None) else tk.DISABLED
+        )
+        self.btn_pubmgr_play_vid.configure(state=tk.NORMAL if has_file else tk.DISABLED)
+        self.btn_pubmgr_mark_pub_all.configure(state=tk.NORMAL if has_any else tk.DISABLED)
+        self.btn_pubmgr_edit_pub.configure(state=tk.NORMAL if has_any else tk.DISABLED)
+
+        ed_state = tk.NORMAL if has_one else tk.DISABLED
+        self.btn_pubmgr_save.configure(state=ed_state)
+        self.btn_pubmgr_browse_vid.configure(state=ed_state)
+        self.btn_pubmgr_copy_fb.configure(state=ed_state)
+        self.btn_pubmgr_copy_tt.configure(state=ed_state)
+        self.btn_pubmgr_copy_yt.configure(state=ed_state)
+
+    def _on_pubmgr_video_select(self, _event=None) -> None:
+        selected = self._get_selected_pubmgr_videos()
+        self.pubmgr_selected_video = selected[0] if len(selected) == 1 else None
+        self._populate_pubmgr_editor(self.pubmgr_selected_video)
+        self._update_pubmgr_video_action_buttons()
+
+    def _populate_pubmgr_editor(self, item: PublishVideoItem | None) -> None:
+        self.txt_pubmgr_desc.delete("1.0", tk.END)
+        if item is None:
+            self.var_pubmgr_ed_id.set("")
+            self.var_pubmgr_ed_title.set("")
+            self.var_pubmgr_ed_hashtags.set("")
+            self.var_pubmgr_ed_tags.set("")
+            self.var_pubmgr_ed_vpath.set("")
+            self.var_pubmgr_ed_mode.set("post")
+            self.var_pubmgr_ed_vis.set("public")
+            self.var_pubmgr_ed_sched.set("")
+            self.var_pubmgr_ed_tt.set(False)
+            self.var_pubmgr_ed_yt.set(False)
+            self.var_pubmgr_ed_fb.set(False)
+            return
+
+        self.var_pubmgr_ed_id.set(item.video_id)
+        self.var_pubmgr_ed_title.set(item.title)
+        self.txt_pubmgr_desc.insert("1.0", item.description)
+        self.var_pubmgr_ed_hashtags.set(" ".join(f"#{h}" for h in item.hashtags))
+        merged_tags = list(dict.fromkeys(item.youtube_tags + item.facebook_tags))
+        self.var_pubmgr_ed_tags.set(", ".join(merged_tags))
+        self.var_pubmgr_ed_vpath.set(item.raw_video_path)
+        self.var_pubmgr_ed_mode.set(
+            item.publish_mode if item.publish_mode in VALID_PUBLISH_MODES else "post"
+        )
+        self.var_pubmgr_ed_vis.set(
+            item.visibility if item.visibility in VALID_VISIBILITIES else "public"
+        )
+        self.var_pubmgr_ed_sched.set(item.schedule_at)
+        self.var_pubmgr_ed_tt.set("tiktok" in item.platforms)
+        self.var_pubmgr_ed_yt.set("youtube" in item.platforms)
+        self.var_pubmgr_ed_fb.set("facebook" in item.platforms)
+        self._update_pubmgr_title_counter()
+
+    def _update_pubmgr_title_counter(self) -> None:
+        title = self.var_pubmgr_ed_title.get()
+        n = len(title)
+        self.var_pubmgr_ed_title_len.set(f"{n}/100")
+        try:
+            self.lbl_pubmgr_title_len.configure(
+                foreground="#b91c1c" if n > 92 else "#0f766e"
+            )
+        except Exception:
+            pass
+
+    def _on_pubmgr_browse_video_path(self) -> None:
+        cur = self.var_pubmgr_ed_vpath.get().strip()
+        init_dir = str(pathlib.Path(cur).parent) if cur and pathlib.Path(cur).parent.is_dir() else str(self.outputs_dir)
+        chosen = filedialog.askopenfilename(
+            title="Chọn file video MP4",
+            initialdir=init_dir,
+            filetypes=[("Video files", "*.mp4 *.mov *.mkv *.webm"), ("All files", "*.*")],
+        )
+        if chosen:
+            self.var_pubmgr_ed_vpath.set(str(pathlib.Path(chosen)))
+
+    def _on_pubmgr_save_video_edits(self) -> None:
+        qf = self.pubmgr_selected_file
+        item = self.pubmgr_selected_video
+        if qf is None or item is None:
+            return
+        plats: list[str] = []
+        if self.var_pubmgr_ed_tt.get():
+            plats.append("tiktok")
+        if self.var_pubmgr_ed_yt.get():
+            plats.append("youtube")
+        if self.var_pubmgr_ed_fb.get():
+            plats.append("facebook")
+        if not plats:
+            messagebox.showwarning("Thiếu kênh đăng", "Vui lòng chọn ít nhất 1 nền tảng đăng.")
+            return
+
+        tags = parse_tags_text(self.var_pubmgr_ed_tags.get())
+        try:
+            save_publish_video_edits(
+                qf.file_path,
+                item.index,
+                title=self.var_pubmgr_ed_title.get(),
+                description=self.txt_pubmgr_desc.get("1.0", tk.END).strip(),
+                hashtags=parse_hashtag_text(self.var_pubmgr_ed_hashtags.get()),
+                platforms=plats,
+                publish_mode=self.var_pubmgr_ed_mode.get(),
+                visibility=self.var_pubmgr_ed_vis.get(),
+                schedule_at=self.var_pubmgr_ed_sched.get(),
+                video_path=self.var_pubmgr_ed_vpath.get(),
+                youtube_tags=tags,
+                facebook_tags=tags,
+            )
+        except Exception as exc:
+            messagebox.showerror("Lỗi lưu JSON", f"Không thể lưu thay đổi:\n{exc}")
+            return
+
+        self.log(f"[DangDaKenh] Đã lưu video #{item.index} ({item.video_id}) trong {qf.filename}")
+        self.refresh_publish_manager_tab(
+            async_scan=False,
+            select_filename=qf.filename,
+            select_video_index=item.index,
+        )
+        if self.catalog_snapshot is not None:
+            self.refresh_catalog_tab(async_scan=False)
+
+    def _on_pubmgr_move_video(self, direction: int) -> None:
+        qf = self.pubmgr_selected_file
+        item = self.pubmgr_selected_video
+        if qf is None or item is None:
+            return
+        new_idx = move_publish_video(qf.file_path, item.index, direction)
+        if new_idx != item.index:
+            self.refresh_publish_manager_tab(
+                async_scan=False,
+                select_filename=qf.filename,
+                select_video_index=new_idx,
+            )
+
+    def _on_pubmgr_delete_videos(self) -> None:
+        qf = self.pubmgr_selected_file
+        selected = self._get_selected_pubmgr_videos()
+        if qf is None or not selected:
+            return
+        if not messagebox.askyesno(
+            "Xác nhận xóa video khỏi gói đăng",
+            f"Bạn có chắc muốn xóa {len(selected)} video khỏi file '{qf.filename}'?\n"
+            "(Chỉ xóa khỏi file JSON đăng đa kênh, không xóa file video MP4 gốc trên máy.)",
+        ):
+            return
+        removed = delete_publish_videos(qf.file_path, [v.index for v in selected])
+        if removed:
+            self.log(f"[DangDaKenh] Đã xóa {removed} video khỏi {qf.filename}")
+            self.refresh_publish_manager_tab(async_scan=False, select_filename=qf.filename)
+            if self.catalog_snapshot is not None:
+                self.refresh_catalog_tab(async_scan=False)
+
+    def _on_pubmgr_open_json_file(self) -> None:
+        if self.pubmgr_selected_file is not None:
+            self._reveal_in_explorer(self.pubmgr_selected_file.file_path)
+
+    def _on_pubmgr_open_video_path(self) -> None:
+        selected = self._get_selected_pubmgr_videos()
+        if not selected or selected[0].video_path is None:
+            return
+        vp = selected[0].video_path
+        if vp.is_file():
+            self._reveal_in_explorer(vp)
+        elif vp.parent.is_dir():
+            self._open_path(vp.parent)
+        else:
+            messagebox.showwarning("Không tìm thấy file", f"Đường dẫn chưa tồn tại:\n{vp}")
+
+    def _on_pubmgr_play_video(self) -> None:
+        selected = self._get_selected_pubmgr_videos()
+        if not selected:
+            return
+        vp = selected[0].video_path
+        if vp is None or not vp.is_file():
+            messagebox.showwarning(
+                "Không tìm thấy video",
+                f"File video không tồn tại trên máy:\n{vp or selected[0].raw_video_path}",
+            )
+            return
+        try:
+            os.startfile(str(vp.resolve()))
+        except Exception as exc:
+            messagebox.showerror("Lỗi mở video", f"Không thể phát file:\n{vp}\n\n{exc}")
+
+    def _on_pubmgr_mark_published_all(self) -> None:
+        qf = self.pubmgr_selected_file
+        selected = self._get_selected_pubmgr_videos()
+        if qf is None or not selected:
+            return
+        pids = [v.project_id for v in selected]
+        update_publish_status(
+            self.pubmgr_dir,
+            pids,
+            tiktok=True,
+            youtube=True,
+            facebook=True,
+        )
+        self.log(f"[DangDaKenh] Đã đánh dấu đã đăng đủ 3 kênh (TT·YT·FB) cho {len(pids)} video.")
+        self.refresh_publish_manager_tab(
+            async_scan=False,
+            select_filename=qf.filename,
+            select_video_index=selected[0].index,
+        )
+        if self.catalog_snapshot is not None:
+            self.refresh_catalog_tab(async_scan=False)
+
+    def _on_pubmgr_edit_publish_dialog(self) -> None:
+        qf = self.pubmgr_selected_file
+        selected = self._get_selected_pubmgr_videos()
+        if qf is None or not selected:
+            return
+        first = selected[0]
+        dlg = tk.Toplevel(self.root)
+        dlg.title("Cập nhật trạng thái đăng đa kênh")
+        dlg.geometry("430x250")
+        dlg.transient(self.root)
+        dlg.grab_set()
+
+        frm = ttk.Frame(dlg, padding=14)
+        frm.pack(fill=tk.BOTH, expand=True)
+        ttk.Label(
+            frm,
+            text=(
+                f"Video: {first.video_id} ({first.project_id})"
+                if len(selected) == 1
+                else f"Áp dụng cho {len(selected)} video đang chọn"
+            ),
+            font=("Segoe UI", 9, "bold"),
+        ).pack(anchor=tk.W, pady=(0, 8))
+
+        var_tt = tk.BooleanVar(value=first.published_tiktok)
+        var_yt = tk.BooleanVar(value=first.published_youtube)
+        var_fb = tk.BooleanVar(value=first.published_facebook)
+        var_note = tk.StringVar(value=first.published_note if len(selected) == 1 else "")
+
+        chk_row = ttk.Frame(frm)
+        chk_row.pack(fill=tk.X, pady=(0, 10))
+        ttk.Checkbutton(chk_row, text="TikTok (TT)", variable=var_tt).pack(side=tk.LEFT, padx=(0, 14))
+        ttk.Checkbutton(chk_row, text="YouTube (YT)", variable=var_yt).pack(side=tk.LEFT, padx=(0, 14))
+        ttk.Checkbutton(chk_row, text="Facebook (FB)", variable=var_fb).pack(side=tk.LEFT)
+
+        ttk.Label(frm, text="Ghi chú (tuỳ chọn):").pack(anchor=tk.W)
+        ttk.Entry(frm, textvariable=var_note).pack(fill=tk.X, pady=(2, 14))
+
+        btn_row = ttk.Frame(frm)
+        btn_row.pack(fill=tk.X)
+
+        def _save(clear_all: bool = False) -> None:
+            pids = [v.project_id for v in selected]
+            if clear_all:
+                update_publish_status(
+                    self.pubmgr_dir, pids, tiktok=False, youtube=False, facebook=False, note=""
+                )
+            else:
+                update_publish_status(
+                    self.pubmgr_dir,
+                    pids,
+                    tiktok=bool(var_tt.get()),
+                    youtube=bool(var_yt.get()),
+                    facebook=bool(var_fb.get()),
+                    note=var_note.get(),
+                )
+            dlg.destroy()
+            self.refresh_publish_manager_tab(
+                async_scan=False,
+                select_filename=qf.filename,
+                select_video_index=first.index,
+            )
+            if self.catalog_snapshot is not None:
+                self.refresh_catalog_tab(async_scan=False)
+
+        ttk.Button(btn_row, text="💾 Lưu trạng thái", command=lambda: _save(False)).pack(
+            side=tk.LEFT, padx=(0, 6)
+        )
+        ttk.Button(btn_row, text="🧹 Bỏ đánh dấu", command=lambda: _save(True)).pack(
+            side=tk.LEFT, padx=(0, 6)
+        )
+        ttk.Button(btn_row, text="Hủy", command=dlg.destroy).pack(side=tk.RIGHT)
+
+    def _on_pubmgr_edit_package_settings(self) -> None:
+        qf = self.pubmgr_selected_file
+        if qf is None or qf.error:
+            return
+        dlg = tk.Toplevel(self.root)
+        dlg.title(f"Cấu hình gói: {qf.filename}")
+        dlg.geometry("540x430")
+        dlg.transient(self.root)
+        dlg.grab_set()
+
+        frm = ttk.Frame(dlg, padding=14)
+        frm.pack(fill=tk.BOTH, expand=True)
+
+        var_tt = tk.BooleanVar(value="tiktok" in qf.platforms)
+        var_yt = tk.BooleanVar(value="youtube" in qf.platforms)
+        var_fb = tk.BooleanVar(value="facebook" in qf.platforms)
+        var_sync = tk.BooleanVar(value=False)
+
+        var_prof_tt = tk.StringVar(value=qf.profiles.get("tiktok", ""))
+        var_prof_yt = tk.StringVar(value=qf.profiles.get("youtube", ""))
+        var_prof_fb = tk.StringVar(value=qf.profiles.get("facebook", ""))
+
+        fb_def = (qf.defaults.get("facebook") or {}) if isinstance(qf.defaults, dict) else {}
+        var_fb_page = tk.StringVar(value=str(fb_def.get("pageName") or ""))
+        var_fb_asset = tk.StringVar(value=str(fb_def.get("assetId") or ""))
+        var_def_hash = tk.StringVar(
+            value=" ".join(f"#{h}" for h in (qf.defaults.get("hashtags") or []))
+        )
+
+        var_sched_tt = tk.BooleanVar(value=bool(qf.tiktok_schedule.get("enabled")))
+        var_sched_yt = tk.BooleanVar(value=bool(qf.youtube_schedule.get("enabled")))
+        var_sched_fb = tk.BooleanVar(value=bool(qf.facebook_schedule.get("enabled")))
+
+        ttk.Label(frm, text="Kênh mặc định của gói:", font=("Segoe UI", 9, "bold")).pack(anchor=tk.W)
+        prow = ttk.Frame(frm)
+        prow.pack(fill=tk.X, pady=(2, 6))
+        ttk.Checkbutton(prow, text="TikTok", variable=var_tt).pack(side=tk.LEFT, padx=(0, 12))
+        ttk.Checkbutton(prow, text="YouTube", variable=var_yt).pack(side=tk.LEFT, padx=(0, 12))
+        ttk.Checkbutton(prow, text="Facebook", variable=var_fb).pack(side=tk.LEFT)
+        ttk.Checkbutton(
+            frm,
+            text="Đồng bộ danh sách kênh trên xuống toàn bộ video trong gói",
+            variable=var_sync,
+        ).pack(anchor=tk.W, pady=(0, 8))
+
+        def _row(label: str, var: tk.StringVar) -> None:
+            r = ttk.Frame(frm)
+            r.pack(fill=tk.X, pady=2)
+            ttk.Label(r, text=label, width=18).pack(side=tk.LEFT)
+            ttk.Entry(r, textvariable=var).pack(side=tk.LEFT, fill=tk.X, expand=True)
+
+        _row("Profile TikTok:", var_prof_tt)
+        _row("Profile YouTube:", var_prof_yt)
+        _row("Profile Facebook:", var_prof_fb)
+        _row("Tên Fanpage FB:", var_fb_page)
+        _row("Facebook assetId:", var_fb_asset)
+        _row("Hashtags mặc định:", var_def_hash)
+
+        ttk.Label(frm, text="Tự động lên lịch (Auto-Schedule):", font=("Segoe UI", 9, "bold")).pack(
+            anchor=tk.W, pady=(10, 2)
+        )
+        srow = ttk.Frame(frm)
+        srow.pack(fill=tk.X, pady=(0, 14))
+        ttk.Checkbutton(srow, text="Bật lịch TikTok", variable=var_sched_tt).pack(side=tk.LEFT, padx=(0, 12))
+        ttk.Checkbutton(srow, text="Bật lịch YouTube", variable=var_sched_yt).pack(side=tk.LEFT, padx=(0, 12))
+        ttk.Checkbutton(srow, text="Bật lịch Facebook", variable=var_sched_fb).pack(side=tk.LEFT)
+
+        brow = ttk.Frame(frm)
+        brow.pack(fill=tk.X)
+
+        def _save_pkg() -> None:
+            plats: list[str] = []
+            if var_tt.get():
+                plats.append("tiktok")
+            if var_yt.get():
+                plats.append("youtube")
+            if var_fb.get():
+                plats.append("facebook")
+            if not plats:
+                messagebox.showwarning("Thiếu kênh", "Phải chọn ít nhất 1 nền tảng.")
+                return
+            try:
+                save_publish_queue_settings(
+                    qf.file_path,
+                    platforms=plats,
+                    profiles={
+                        "tiktok": var_prof_tt.get(),
+                        "youtube": var_prof_yt.get(),
+                        "facebook": var_prof_fb.get(),
+                    },
+                    page_name=var_fb_page.get(),
+                    asset_id=var_fb_asset.get(),
+                    default_hashtags=parse_hashtag_text(var_def_hash.get()),
+                    tiktok_schedule_enabled=bool(var_sched_tt.get()),
+                    youtube_schedule_enabled=bool(var_sched_yt.get()),
+                    facebook_schedule_enabled=bool(var_sched_fb.get()),
+                    sync_video_platforms=bool(var_sync.get()),
+                )
+            except Exception as exc:
+                messagebox.showerror("Lỗi lưu cấu hình gói", str(exc))
+                return
+            dlg.destroy()
+            self.log(f"[DangDaKenh] Đã cập nhật cấu hình gói {qf.filename}")
+            self.refresh_publish_manager_tab(async_scan=False, select_filename=qf.filename)
+            if self.catalog_snapshot is not None:
+                self.refresh_catalog_tab(async_scan=False)
+
+        ttk.Button(brow, text="💾 Lưu cấu hình gói", command=_save_pkg).pack(side=tk.LEFT)
+        ttk.Button(brow, text="Hủy", command=dlg.destroy).pack(side=tk.RIGHT)
+
+    def _on_pubmgr_validate_file(self) -> None:
+        qf = self.pubmgr_selected_file
+        if qf is None:
+            return
+        issues = validate_publish_queue_file(qf)
+        if not issues:
+            messagebox.showinfo(
+                "Kiểm tra gói Đăng đa kênh",
+                f"✅ File '{qf.filename}' hoàn toàn hợp lệ!\n"
+                f"• Tổng số video: {qf.total_videos}/{qf.total_videos} có đủ file trên máy\n"
+                f"• Kênh: {qf.platforms_label}\n"
+                f"• Lịch đăng: {qf.schedule_summary}",
+            )
+            return
+        preview = "\n".join(f"• {msg}" for msg in issues[:15])
+        if len(issues) > 15:
+            preview += f"\n... và {len(issues) - 15} cảnh báo khác."
+        messagebox.showwarning(
+            f"Phát hiện {len(issues)} vấn đề trong {qf.filename}",
+            preview,
+        )
+
+    def _on_pubmgr_copy_content(self, platform: str) -> None:
+        qf = self.pubmgr_selected_file
+        item = self.pubmgr_selected_video
+        if qf is None or item is None:
+            return
+        text = format_copy_content(item, qf.defaults, platform)
+        try:
+            self.root.clipboard_clear()
+            self.root.clipboard_append(text)
+            self.root.update_idletasks()
+        except Exception:
+            pass
+        plat_name = {"facebook": "Facebook Reels", "tiktok": "TikTok", "youtube": "YouTube Shorts"}.get(
+            platform, platform
+        )
+        self.log(f"[DangDaKenh] Đã copy content {plat_name} cho '{item.video_id}'.")
+        messagebox.showinfo("Đã copy content", f"Đã copy nội dung chuẩn {plat_name} cho '{item.video_id}' vào clipboard!")
 
 
 def main() -> None:

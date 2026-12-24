@@ -3,16 +3,22 @@
 from __future__ import annotations
 
 import dataclasses
+import gc
 import pathlib
+import random
 import re
 import shutil
 import subprocess
 import threading
+import time
+import wave
 from fractions import Fraction
 from typing import Any, Callable
 
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont, ImageOps
+
+from .tts_dubbing import TtsDubConfig, synthesize_srt_voice_track
 
 try:
     import av
@@ -587,6 +593,384 @@ def apply_audio_fade_envelope(
     return out
 
 
+BGM_AUDIO_EXTS = (".mp3", ".wav", ".ogg", ".m4a", ".flac", ".aac")
+
+
+@dataclasses.dataclass
+class BgmConfig:
+    """Configuration for continuous seamless background music & 3-bus audio mixing."""
+
+    enabled: bool = False
+    source_path: str = ""  # Path to single audio file OR mood folder (e.g. bgm/01_bi_an_kinh_di)
+    volume: float = 0.22  # Nominal BGM volume (0.0 .. 1.0)
+    fade_in_sec: float = 0.8
+    fade_out_sec: float = 1.8
+    duck_during_speech: float = 0.42  # Multiplier for BGM while TTS speaks
+    sfx_duck_during_speech: float = 0.45  # Multiplier for H3 SFX/ambient while TTS speaks
+    clip_crossfade_sec: float = 0.16  # Subtle boundary smoothing between stitched H3 clips
+    normalize_loudness: bool = True  # Normalize integrated loudness + soft peak limiter (-1 dBFS)
+
+
+def list_bgm_mood_folders(bgm_root: pathlib.Path) -> list[tuple[str, pathlib.Path]]:
+    """Return available BGM mood folders inside bgm_root for UI dropdowns."""
+    items: list[tuple[str, pathlib.Path]] = []
+    if not bgm_root.is_dir():
+        return items
+    has_any = any(
+        p.is_file() and p.suffix.lower() in BGM_AUDIO_EXTS for p in bgm_root.rglob("*")
+    )
+    if has_any:
+        items.append(("🎲 Toàn bộ kho nhạc (bgm/)", bgm_root))
+    for sub in sorted(bgm_root.iterdir()):
+        if not sub.is_dir():
+            continue
+        count = sum(1 for p in sub.iterdir() if p.is_file() and p.suffix.lower() in BGM_AUDIO_EXTS)
+        if count > 0:
+            items.append((f"📁 {sub.name} ({count} bài)", sub))
+    return items
+
+
+def pick_bgm_track(
+    source_path: str | pathlib.Path,
+    used_tracks: set[pathlib.Path] | None = None,
+) -> pathlib.Path | None:
+    """Resolve a single audio track from a file path or mood directory (avoiding repeats in batch)."""
+    raw = str(source_path or "").strip()
+    if not raw:
+        return None
+    p = pathlib.Path(raw)
+    if p.is_file() and p.suffix.lower() in BGM_AUDIO_EXTS:
+        return p
+    if not p.is_dir():
+        return None
+    candidates = sorted(
+        f for f in p.rglob("*") if f.is_file() and f.suffix.lower() in BGM_AUDIO_EXTS
+    )
+    if not candidates:
+        return None
+    pool = [c for c in candidates if used_tracks is None or c.resolve() not in used_tracks]
+    if not pool:
+        if used_tracks is not None:
+            used_tracks.clear()
+        pool = candidates
+    chosen = random.choice(pool)
+    if used_tracks is not None:
+        used_tracks.add(chosen.resolve())
+    return chosen
+
+
+def load_bgm_buffer(
+    bgm_path: pathlib.Path,
+    total_samples: int,
+    sample_rate: int = 48000,
+    fade_in_sec: float = 0.8,
+    fade_out_sec: float = 1.8,
+) -> np.ndarray:
+    """Decode BGM file via PyAV to stereo (2, total_samples) float32 with seamless loop & fades."""
+    if av is None or total_samples <= 0 or not bgm_path.is_file():
+        return np.zeros((2, max(0, total_samples)), dtype=np.float32)
+
+    chunks: list[np.ndarray] = []
+    resamp = av.AudioResampler(format="fltp", layout="stereo", rate=sample_rate)
+    with av.open(str(bgm_path)) as ic:
+        if not ic.streams.audio:
+            return np.zeros((2, total_samples), dtype=np.float32)
+        ia = ic.streams.audio[0]
+        for af in ic.decode(ia):
+            for rf in resamp.resample(af):
+                arr = rf.to_ndarray()
+                if arr.shape[0] == 1:
+                    arr = np.repeat(arr, 2, axis=0)
+                chunks.append(arr[:2].astype(np.float32, copy=False))
+        for rf in resamp.resample(None):
+            arr = rf.to_ndarray()
+            if arr.shape[0] == 1:
+                arr = np.repeat(arr, 2, axis=0)
+            chunks.append(arr[:2].astype(np.float32, copy=False))
+
+    if not chunks:
+        return np.zeros((2, total_samples), dtype=np.float32)
+
+    raw = np.concatenate(chunks, axis=1)
+    n_src = raw.shape[1]
+    if n_src <= 0:
+        return np.zeros((2, total_samples), dtype=np.float32)
+
+    # Normalize BGM source RMS gently so all library tracks have balanced volume
+    rms = float(np.sqrt(np.mean(np.square(raw, dtype=np.float64))))
+    if rms > 1e-5:
+        raw = raw * np.float32(min(0.16 / rms, 3.0))
+
+    # Build continuous buffer of exact length total_samples with smooth loop crossfade if needed
+    if n_src >= total_samples:
+        out = raw[:, :total_samples].copy()
+    else:
+        out = np.zeros((2, total_samples), dtype=np.float32)
+        xfade = min(int(round(1.5 * sample_rate)), n_src // 4)
+        step = max(1, n_src - xfade)
+        pos = 0
+        first = True
+        while pos < total_samples:
+            seg_len = min(n_src, total_samples - pos)
+            seg = raw[:, :seg_len].copy()
+            if not first and xfade > 1 and seg_len > xfade:
+                t = np.linspace(0.0, np.pi, xfade, dtype=np.float32)
+                fade_in = 0.5 * (1.0 - np.cos(t))
+                fade_out = 0.5 * (1.0 + np.cos(t))
+                out[:, pos : pos + xfade] = out[:, pos : pos + xfade] * fade_out + seg[:, :xfade] * fade_in
+                out[:, pos + xfade : pos + seg_len] = seg[:, xfade:]
+            else:
+                out[:, pos : pos + seg_len] = seg
+            first = False
+            pos += step
+
+    out = apply_audio_fade_envelope(
+        out,
+        sample_rate,
+        fade_in_sec=max(0.0, float(fade_in_sec)),
+        fade_out_sec=max(0.0, float(fade_out_sec)),
+    )
+    return out
+
+
+def compute_smooth_ducking_envelope(
+    speech_mask: np.ndarray,
+    sample_rate: int,
+    duck_gain: float,
+    attack_sec: float = 0.14,
+    release_sec: float = 0.36,
+) -> np.ndarray:
+    """Compute a smooth per-sample gain envelope that ducks cleanly when speech_mask > 0."""
+    n = speech_mask.size
+    if n <= 0 or duck_gain >= 0.999 or not np.any(speech_mask > 0.01):
+        return np.ones(n, dtype=np.float32)
+
+    duck_gain = max(0.0, min(1.0, float(duck_gain)))
+    # Expand speech regions slightly (lookahead + release tail) before smoothing
+    pre_n = max(1, int(round(attack_sec * sample_rate)))
+    post_n = max(1, int(round(release_sec * sample_rate)))
+    # Downsample mask to ~100 Hz control rate for ultra-fast smooth filtering
+    hop = max(1, int(round(sample_rate / 100.0)))
+    ctrl_len = (n + hop - 1) // hop
+    padded = np.zeros(ctrl_len * hop, dtype=np.float32)
+    padded[:n] = speech_mask
+    ctrl = np.max(padded.reshape(ctrl_len, hop), axis=1)
+
+    pre_c = max(1, int(round(pre_n / hop)))
+    post_c = max(1, int(round(post_n / hop)))
+    # Dilate active regions so ducking leads slightly and holds smoothly across short pauses
+    active = ctrl > 0.05
+    dilated = active.copy()
+    for shift in range(1, pre_c + 1):
+        dilated[:-shift] |= active[shift:]
+    for shift in range(1, post_c + 1):
+        dilated[shift:] |= active[:-shift]
+
+    win = max(3, int(round(0.22 * (sample_rate / hop))))
+    if win % 2 == 0:
+        win += 1
+    kernel = np.hanning(win + 2)[1:-1].astype(np.float32)
+    kernel /= float(np.sum(kernel))
+    smooth_ctrl = np.convolve(dilated.astype(np.float32), kernel, mode="same")
+    smooth_ctrl = np.clip(smooth_ctrl, 0.0, 1.0)
+
+    gain_ctrl = 1.0 - smooth_ctrl * (1.0 - duck_gain)
+    x_ctrl = np.linspace(0.0, 1.0, ctrl_len, dtype=np.float32)
+    x_full = np.linspace(0.0, 1.0, n, dtype=np.float32)
+    return np.interp(x_full, x_ctrl, gain_ctrl).astype(np.float32)
+
+
+def apply_loudness_normalize_and_limit(
+    stereo_buf: np.ndarray,
+    target_rms: float = 0.165,
+    peak_ceiling: float = 0.89,
+) -> np.ndarray:
+    """Normalize integrated loudness (~-14 LUFS) with transparent soft-clip limiting (-1 dBFS)."""
+    if stereo_buf.size == 0:
+        return stereo_buf
+    out = stereo_buf.astype(np.float32, copy=True)
+    # Measure RMS over active (non-silent) samples so quiet intros don't over-boost
+    mag = np.max(np.abs(out), axis=0)
+    active = out[:, mag > 0.008]
+    ref = active if active.shape[1] >= 1024 else out
+    rms = float(np.sqrt(np.mean(np.square(ref, dtype=np.float64))))
+    if rms > 1e-5:
+        gain = max(0.35, min(target_rms / rms, 3.2))
+        out *= np.float32(gain)
+
+    peak = float(np.max(np.abs(out)))
+    if peak > peak_ceiling:
+        # Gentle soft-knee tanh saturation above 0.78 to preserve punch without harsh clipping
+        knee = 0.78
+        abs_x = np.abs(out)
+        over = abs_x > knee
+        if np.any(over):
+            headroom = peak_ceiling - knee
+            sign = np.sign(out[over])
+            compressed = knee + headroom * np.tanh((abs_x[over] - knee) / max(1e-4, headroom))
+            out[over] = sign * compressed
+        out = np.clip(out, -peak_ceiling, peak_ceiling)
+    return out
+
+
+def mix_three_bus_audio(
+    sfx_buf: np.ndarray,
+    tts_buf: np.ndarray | None,
+    speech_mask: np.ndarray | None,
+    bgm_buf: np.ndarray | None,
+    sample_rate: int = 48000,
+    *,
+    sfx_volume: float = 1.0,
+    voice_volume: float = 1.05,
+    bgm_volume: float = 0.22,
+    sfx_duck_during_speech: float = 0.45,
+    bgm_duck_during_speech: float = 0.42,
+    normalize_loudness: bool = True,
+) -> np.ndarray:
+    """Mix H3 SFX/ambient + synchronized TTS voiceover + seamless BGM with smooth auto-ducking."""
+    n = int(sfx_buf.shape[1]) if sfx_buf.ndim == 2 else 0
+    if n <= 0:
+        return sfx_buf
+
+    has_speech = (
+        tts_buf is not None
+        and speech_mask is not None
+        and speech_mask.size == n
+        and bool(np.any(speech_mask > 0.01))
+    )
+
+    mixed = sfx_buf.astype(np.float32, copy=True) * np.float32(max(0.0, sfx_volume))
+    if has_speech and speech_mask is not None:
+        sfx_env = compute_smooth_ducking_envelope(
+            speech_mask, sample_rate, duck_gain=sfx_duck_during_speech
+        )
+        mixed *= sfx_env[np.newaxis, :]
+
+    if bgm_buf is not None and bgm_buf.shape == (2, n) and bgm_volume > 0.0:
+        bgm_part = bgm_buf.astype(np.float32, copy=True) * np.float32(bgm_volume)
+        if has_speech and speech_mask is not None:
+            bgm_env = compute_smooth_ducking_envelope(
+                speech_mask, sample_rate, duck_gain=bgm_duck_during_speech
+            )
+            bgm_part *= bgm_env[np.newaxis, :]
+        mixed += bgm_part
+
+    if has_speech and tts_buf is not None and tts_buf.shape == (2, n):
+        mixed += tts_buf.astype(np.float32, copy=False) * np.float32(max(0.0, voice_volume))
+
+    if normalize_loudness:
+        mixed = apply_loudness_normalize_and_limit(mixed)
+    else:
+        mixed = np.clip(mixed, -0.95, 0.95)
+    return mixed
+
+
+def _safe_replace_mp4(
+    temp_mp4: pathlib.Path, output_mp4: pathlib.Path
+) -> tuple[pathlib.Path, bool]:
+    """Safely move temp_mp4 to output_mp4 on Windows, retrying transient locks and falling back to _v2 if target is open."""
+    gc.collect()
+    last_exc: Exception | None = None
+    for delay in (0.0, 0.25, 0.5, 0.8, 1.2):
+        if delay > 0:
+            time.sleep(delay)
+        try:
+            temp_mp4.replace(output_mp4)
+            return output_mp4, False
+        except PermissionError as exc:
+            last_exc = exc
+
+    # Target MP4 is locked (e.g., currently open in a media player or Explorer preview).
+    # Save to a fresh versioned filename so the completed render is never lost!
+    stem = output_mp4.stem
+    suffix = output_mp4.suffix or ".mp4"
+    for idx in range(2, 100):
+        alt = output_mp4.with_name(f"{stem}_v{idx}{suffix}")
+        if alt.exists():
+            continue
+        try:
+            temp_mp4.replace(alt)
+            return alt, True
+        except PermissionError as exc:
+            last_exc = exc
+
+    if last_exc is not None:
+        raise last_exc
+    return output_mp4, False
+
+
+def save_stereo_wav(
+    stereo_buf: np.ndarray,
+    out_wav: pathlib.Path,
+    sample_rate: int = 48000,
+) -> pathlib.Path:
+    """Save a (2, N) or (N,) float32 audio buffer to 16-bit PCM WAV with Windows lock-safe replace."""
+    out_wav = pathlib.Path(out_wav)
+    out_wav.parent.mkdir(parents=True, exist_ok=True)
+    arr = np.asarray(stereo_buf, dtype=np.float32)
+    if arr.ndim == 1:
+        arr = np.vstack([arr, arr])
+    elif arr.shape[0] == 1:
+        arr = np.repeat(arr, 2, axis=0)
+    else:
+        arr = arr[:2]
+    clipped = np.clip(arr, -1.0, 1.0)
+    pcm16 = (clipped.T * 32767.0).astype("<i2")  # (N, 2) interleaved little-endian int16
+    temp_wav = out_wav.with_suffix(".writing.wav")
+    temp_wav.unlink(missing_ok=True)
+    try:
+        with wave.open(str(temp_wav), "wb") as wf:
+            wf.setnchannels(2)
+            wf.setsampwidth(2)
+            wf.setframerate(int(sample_rate))
+            wf.writeframes(pcm16.tobytes())
+        saved, _ = _safe_replace_mp4(temp_wav, out_wav)
+        return saved
+    finally:
+        temp_wav.unlink(missing_ok=True)
+
+
+def export_voice_only_wav(
+    entries: list[SubtitleEntry],
+    output_wav: pathlib.Path,
+    tts_config: TtsDubConfig,
+    *,
+    total_duration_sec: float = 0.0,
+    sample_rate: int = 48000,
+    cache_dir: pathlib.Path | None = None,
+    on_progress: Callable[[float, str], None] | None = None,
+    cancel_event: threading.Event | None = None,
+) -> tuple[bool, str]:
+    """Generate and save a pure voiceover-only WAV synced to the exact SRT/VietSub timeline."""
+    if not entries:
+        return False, "Chưa có dòng phụ đề VietSub/.SRT nào để tạo giọng đọc."
+    max_sub_end = max((float(e.end_sec) for e in entries), default=0.0)
+    dur_sec = max(float(total_duration_sec or 0.0), max_sub_end + 0.5, 1.0)
+    total_samples = max(1, int(round(dur_sec * sample_rate)))
+
+    cfg = dataclasses.replace(tts_config, enabled=True)
+    try:
+        voice_buf, _, spoken_count, note = synthesize_srt_voice_track(
+            entries,
+            total_samples,
+            sample_rate,
+            cfg,
+            cache_dir=cache_dir or (pathlib.Path(output_wav).parent / "_tts_cache"),
+            on_progress=on_progress,
+            cancel_event=cancel_event,
+        )
+        if cancel_event and cancel_event.is_set():
+            return False, "Đã hủy xuất file giọng đọc."
+        if spoken_count <= 0:
+            return False, "Không có câu thoại hợp lệ nào (các dòng chỉ có hiệu ứng/emoji đã được bỏ qua)."
+        saved_wav = save_stereo_wav(voice_buf, pathlib.Path(output_wav), sample_rate=sample_rate)
+        if on_progress:
+            on_progress(100.0, "Hoàn tất xuất file giọng đọc!")
+        return True, f"Đã xuất file audio giọng đọc ({dur_sec:.1f}s, {note}) -> {saved_wav}"
+    except Exception as exc:
+        return False, f"Lỗi tạo file giọng đọc: {exc}"
+
+
 def assemble_video_with_subtitles(
     clips: list[ClipSpec],
     output_mp4: pathlib.Path,
@@ -597,14 +981,20 @@ def assemble_video_with_subtitles(
     show_item_title: bool = False,
     item_title_style: SubtitleStyle | None = None,
     export_srt_path: pathlib.Path | None = None,
+    export_voice_wav_path: pathlib.Path | None = None,
+    export_novoice_wav_path: pathlib.Path | None = None,
     clip_audio_fade_out_sec: float = 0.0,
     clip_audio_fade_in_sec: float = 0.0,
+    tts_config: TtsDubConfig | None = None,
+    bgm_config: BgmConfig | None = None,
+    bgm_used_tracks: set[pathlib.Path] | None = None,
+    tts_cache_dir: pathlib.Path | None = None,
     target_fps: int = 24,
     crf: int = 18,
     on_progress: Callable[[float, str], None] | None = None,
     cancel_event: threading.Event | None = None,
 ) -> tuple[bool, str]:
-    """Concatenate clips into a single H.264/AAC MP4 with optional burned-in VietSub & top item title."""
+    """Concatenate clips into a single H.264/AAC MP4 with optional VietSub, TTS dubbing & seamless BGM."""
     if av is None:
         return False, "Thiếu thư viện PyAV (`av`) để ghép video và chèn VietSub."
 
@@ -621,7 +1011,10 @@ def assemble_video_with_subtitles(
     out_h = max(max(64, int(info["height"])) for info in infos)
     out_w += out_w % 2
     out_h += out_h % 2
-    has_any_audio = any(bool(info["has_audio"]) for info in infos)
+    use_tts = bool(tts_config and tts_config.enabled)
+    use_bgm = bool(bgm_config and bgm_config.enabled and str(bgm_config.source_path or "").strip())
+    use_3bus = use_tts or use_bgm
+    has_any_audio = any(bool(info["has_audio"]) for info in infos) or use_3bus
     total_est_frames = max(
         1, sum(max(1, int(round(float(info["duration"]) * fps))) for info in infos)
     )
@@ -680,6 +1073,11 @@ def assemble_video_with_subtitles(
     global_frame_idx = 0
     global_audio_samples = 0
     clip_offset_sec = 0.0
+    sfx_clip_buffers: list[np.ndarray] = []
+    tts_note = ""
+    bgm_chosen_name = ""
+    saved_voice_wav: pathlib.Path | None = None
+    saved_novoice_wav: pathlib.Path | None = None
 
     oc = None
     try:
@@ -696,13 +1094,14 @@ def assemble_video_with_subtitles(
             aus.layout = "stereo"
             aus.bit_rate = 192000
 
+        vid_prog_max = 68.0 if use_3bus else 95.0
         for clip_idx, (clip, info) in enumerate(zip(active_clips, infos)):
             if cancel_event and cancel_event.is_set():
                 return False, "Đã hủy quá trình ghép video."
 
             if on_progress:
                 on_progress(
-                    min(96.0, (global_frame_idx / total_est_frames) * 95.0),
+                    min(vid_prog_max, (global_frame_idx / total_est_frames) * vid_prog_max),
                     f"Đang ghép cảnh {clip_idx + 1}/{len(active_clips)}: {clip.clip_id}...",
                 )
 
@@ -760,7 +1159,7 @@ def assemble_video_with_subtitles(
                     global_frame_idx += 1
                     if on_progress and (clip_frames % 6 == 0 or clip_frames == 1):
                         on_progress(
-                            min(96.0, (global_frame_idx / total_est_frames) * 95.0),
+                            min(vid_prog_max, (global_frame_idx / total_est_frames) * vid_prog_max),
                             f"Đang ghép cảnh {clip_idx + 1}/{len(active_clips)}: {clip.clip_id} ({clip_frames}f)",
                         )
 
@@ -812,20 +1211,153 @@ def assemble_video_with_subtitles(
                         fade_in_sec=eff_fade_in,
                         fade_out_sec=float(clip_audio_fade_out_sec),
                     )
+                elif use_3bus and bgm_config and bgm_config.clip_crossfade_sec > 0.0:
+                    # Smooth micro-fades at clip boundaries to eliminate ambient clicks
+                    edge = min(float(bgm_config.clip_crossfade_sec) * 0.5, 0.25)
+                    audio_buf = apply_audio_fade_envelope(
+                        audio_buf,
+                        target_audio_rate,
+                        fade_in_sec=edge if clip_idx > 0 else 0.04,
+                        fade_out_sec=edge if clip_idx < len(active_clips) - 1 else 0.08,
+                    )
 
-                for pos in range(0, clip_target_samples, 1024):
-                    piece = np.ascontiguousarray(audio_buf[:, pos : pos + 1024])
-                    if piece.shape[1] == 0:
-                        continue
-                    af_out = av.AudioFrame.from_ndarray(piece, format="fltp", layout="stereo")
-                    af_out.sample_rate = target_audio_rate
-                    af_out.pts = global_audio_samples
-                    af_out.time_base = Fraction(1, target_audio_rate)
-                    global_audio_samples += piece.shape[1]
-                    for pkt in aus.encode(af_out):
-                        oc.mux(pkt)
+                if use_3bus:
+                    sfx_clip_buffers.append(audio_buf)
+                    global_audio_samples += clip_target_samples
+                else:
+                    if export_novoice_wav_path is not None:
+                        sfx_clip_buffers.append(audio_buf)
+                    for pos in range(0, clip_target_samples, 1024):
+                        piece = np.ascontiguousarray(audio_buf[:, pos : pos + 1024])
+                        if piece.shape[1] == 0:
+                            continue
+                        af_out = av.AudioFrame.from_ndarray(piece, format="fltp", layout="stereo")
+                        af_out.sample_rate = target_audio_rate
+                        af_out.pts = global_audio_samples
+                        af_out.time_base = Fraction(1, target_audio_rate)
+                        global_audio_samples += piece.shape[1]
+                        for pkt in aus.encode(af_out):
+                            oc.mux(pkt)
 
             clip_offset_sec = global_frame_idx / float(fps)
+
+        if aus is not None and use_3bus and global_audio_samples > 0:
+            if cancel_event and cancel_event.is_set():
+                return False, "Đã hủy quá trình ghép video."
+
+            sfx_full = (
+                np.concatenate(sfx_clip_buffers, axis=1)
+                if sfx_clip_buffers
+                else np.zeros((2, global_audio_samples), dtype=np.float32)
+            )
+            total_aud_samples = sfx_full.shape[1]
+
+            tts_buf: np.ndarray | None = None
+            speech_mask: np.ndarray | None = None
+            if use_tts and tts_config is not None:
+                def _tts_prog(p: float, m: str) -> None:
+                    if on_progress:
+                        on_progress(68.0 + (p / 100.0) * 20.0, m)
+
+                tts_buf, speech_mask, spoken_n, tts_note = synthesize_srt_voice_track(
+                    entries,
+                    total_aud_samples,
+                    target_audio_rate,
+                    tts_config,
+                    cache_dir=tts_cache_dir or (output_mp4.parent / "_tts_cache"),
+                    on_progress=_tts_prog,
+                    cancel_event=cancel_event,
+                )
+                if cancel_event and cancel_event.is_set():
+                    return False, "Đã hủy quá trình ghép video."
+                if export_voice_wav_path is not None and spoken_n > 0 and tts_buf is not None:
+                    saved_voice_wav = save_stereo_wav(
+                        tts_buf, pathlib.Path(export_voice_wav_path), sample_rate=target_audio_rate
+                    )
+
+            bgm_buf: np.ndarray | None = None
+            bgm_vol = 0.0
+            if use_bgm and bgm_config is not None:
+                chosen_bgm = pick_bgm_track(bgm_config.source_path, used_tracks=bgm_used_tracks)
+                if chosen_bgm is not None:
+                    if on_progress:
+                        on_progress(90.0, f"🎵 Đang phủ nhạc nền liền mạch: {chosen_bgm.name}...")
+                    bgm_buf = load_bgm_buffer(
+                        chosen_bgm,
+                        total_aud_samples,
+                        sample_rate=target_audio_rate,
+                        fade_in_sec=bgm_config.fade_in_sec,
+                        fade_out_sec=bgm_config.fade_out_sec,
+                    )
+                    bgm_vol = float(bgm_config.volume)
+                    bgm_chosen_name = chosen_bgm.name
+
+            if on_progress:
+                on_progress(93.0, "🔊 Đang trộn âm thanh 3 lớp (SFX + Thoại + BGM) & chuẩn hóa...")
+
+            eff_sfx_duck = (
+                float(tts_config.sfx_duck_level)
+                if (tts_config and tts_config.enabled)
+                else (float(bgm_config.sfx_duck_during_speech) if bgm_config else 0.45)
+            )
+            eff_bgm_duck = (
+                float(tts_config.bgm_duck_level)
+                if (tts_config and tts_config.enabled)
+                else (float(bgm_config.duck_during_speech) if bgm_config else 0.42)
+            )
+            eff_voice_vol = float(tts_config.voice_volume) if tts_config else 1.05
+            eff_norm = bool(bgm_config.normalize_loudness) if bgm_config else True
+
+            if export_novoice_wav_path is not None:
+                novoice_audio = mix_three_bus_audio(
+                    sfx_full,
+                    None,
+                    None,
+                    bgm_buf,
+                    sample_rate=target_audio_rate,
+                    sfx_volume=1.0,
+                    voice_volume=0.0,
+                    bgm_volume=bgm_vol,
+                    normalize_loudness=eff_norm if bgm_buf is not None else False,
+                )
+                saved_novoice_wav = save_stereo_wav(
+                    novoice_audio,
+                    pathlib.Path(export_novoice_wav_path),
+                    sample_rate=target_audio_rate,
+                )
+
+            final_audio = mix_three_bus_audio(
+                sfx_full,
+                tts_buf,
+                speech_mask,
+                bgm_buf,
+                sample_rate=target_audio_rate,
+                sfx_volume=1.0,
+                voice_volume=eff_voice_vol,
+                bgm_volume=bgm_vol,
+                sfx_duck_during_speech=eff_sfx_duck,
+                bgm_duck_during_speech=eff_bgm_duck,
+                normalize_loudness=eff_norm,
+            )
+
+            enc_pts = 0
+            for pos in range(0, total_aud_samples, 1024):
+                piece = np.ascontiguousarray(final_audio[:, pos : pos + 1024])
+                if piece.shape[1] == 0:
+                    continue
+                af_out = av.AudioFrame.from_ndarray(piece, format="fltp", layout="stereo")
+                af_out.sample_rate = target_audio_rate
+                af_out.pts = enc_pts
+                af_out.time_base = Fraction(1, target_audio_rate)
+                enc_pts += piece.shape[1]
+                for pkt in aus.encode(af_out):
+                    oc.mux(pkt)
+        elif export_novoice_wav_path is not None and sfx_clip_buffers:
+            saved_novoice_wav = save_stereo_wav(
+                np.concatenate(sfx_clip_buffers, axis=1),
+                pathlib.Path(export_novoice_wav_path),
+                sample_rate=target_audio_rate,
+            )
 
         for pkt in vs.encode(None):
             oc.mux(pkt)
@@ -835,21 +1367,31 @@ def assemble_video_with_subtitles(
 
         oc.close()
         oc = None
-        temp_mp4.replace(output_mp4)
+        saved_mp4, used_alt = _safe_replace_mp4(temp_mp4, output_mp4)
         total_sec = global_frame_idx / float(fps)
         note_parts: list[str] = []
         if burn_subtitles and entries:
             note_parts.append(f"{len(entries)} dòng VietSub")
         if show_item_title:
             note_parts.append("tên vật phẩm phía trên")
+        if tts_note:
+            note_parts.append(f"🎙️ {tts_note}")
+        if saved_voice_wav is not None:
+            note_parts.append(f"file giọng riêng: {saved_voice_wav.name}")
+        if saved_novoice_wav is not None:
+            note_parts.append(f"file nền không giọng: {saved_novoice_wav.name}")
+        if bgm_chosen_name:
+            note_parts.append(f"🎵 BGM: {bgm_chosen_name}")
         if clip_audio_fade_out_sec > 0.0:
             note_parts.append(f"fade-out nhạc {float(clip_audio_fade_out_sec):g}s cuối mỗi cảnh")
+        if used_alt:
+            note_parts.append("file cũ đang bị mở nên tự lưu bản mới")
         sub_note = f"kèm {' + '.join(note_parts)}" if note_parts else "không gắn sub"
         if on_progress:
             on_progress(100.0, "Hoàn tất ghép video!")
         return (
             True,
-            f"Đã ghép {len(active_clips)} cảnh ({total_sec:.1f}s, {sub_note}) -> {output_mp4}",
+            f"Đã ghép {len(active_clips)} cảnh ({total_sec:.1f}s, {sub_note}) -> {saved_mp4}",
         )
     except Exception as exc:
         return False, f"Lỗi ghép video / VietSub: {exc}"

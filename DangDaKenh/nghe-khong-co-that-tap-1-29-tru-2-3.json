@@ -1,0 +1,1113 @@
+{
+  "version": 1,
+  "platforms": [
+    "tiktok",
+    "youtube",
+    "facebook"
+  ],
+  "profiles": {
+    "tiktok": "hunterhearshort@gmail.com",
+    "youtube": "hoangson.hut@gmail.com",
+    "facebook": "giadungeur@gmail.com"
+  },
+  "pacing": {
+    "preset": "natural",
+    "delayBetweenVideosSec": [
+      180,
+      420
+    ],
+    "typingDelayMs": [
+      45,
+      130
+    ],
+    "actionDelayMs": [
+      900,
+      2600
+    ],
+    "reviewBeforePostSec": [
+      4,
+      10
+    ],
+    "longBreakEvery": 4,
+    "longBreakSec": [
+      600,
+      1200
+    ],
+    "activeWindow": {
+      "enabled": false,
+      "start": "08:00",
+      "end": "23:00"
+    }
+  },
+  "tiktokSchedule": {
+    "enabled": true,
+    "maxPerDay": 4,
+    "slots": [
+      "08:00",
+      "12:00",
+      "16:00",
+      "20:00"
+    ],
+    "startDate": null
+  },
+  "youtubeSchedule": {
+    "enabled": true,
+    "maxPerDay": 6,
+    "slots": [
+      "08:00",
+      "11:00",
+      "14:00",
+      "17:00",
+      "20:00",
+      "23:00"
+    ],
+    "startDate": null
+  },
+  "facebookSchedule": {
+    "enabled": true,
+    "maxPerDay": 6,
+    "slots": [
+      "08:00",
+      "11:00",
+      "14:00",
+      "17:00",
+      "20:00",
+      "23:00"
+    ],
+    "startDate": null
+  },
+  "defaults": {
+    "publishMode": "post",
+    "visibility": "public",
+    "allowComment": true,
+    "allowReuse": true,
+    "aiGenerated": true,
+    "discloseContent": false,
+    "waitForChecks": true,
+    "maxChecksWaitSec": 90,
+    "hashtags": [
+      "nghekhongcothat",
+      "pov",
+      "congviecla",
+      "xuhuong",
+      "shorts"
+    ],
+    "youtube": {
+      "madeForKids": false,
+      "alteredContent": true,
+      "autoAddShortsTag": true,
+      "tags": [
+        "nghề không có thật",
+        "công việc siêu thực",
+        "pov sinh tồn",
+        "shorts việt nam"
+      ]
+    },
+    "facebook": {
+      "reel": true,
+      "pageName": "Xưởng Gấu Bông",
+      "assetId": "392477331111007"
+    }
+  },
+  "videos": [
+    {
+      "id": "nghe-01",
+      "videoPath": "E:\\Tools\\ComfyColab\\outputs\\nghe_01_bao_ve_kho_vat_the_cam\\nghe_01_bao_ve_kho_vat_the_cam_vietsub_full_v2.mp4",
+      "title": "Tập 01: Bảo Vệ Ca Đêm Kho Vật Thể Cấm Lương 200 Triệu",
+      "description": "Làm bảo vệ ca đêm kho vật thể cấm lương 200 triệu/tháng nhưng nghe gõ cửa phòng số 9 tuyệt đối phải im lặng! Bạn có dám nhận ca trực này không? Bình luận bên dưới nhé!",
+      "hashtags": [
+        "baovecadem",
+        "khovatthecam",
+        "noiquysinhton"
+      ],
+      "platforms": [
+        "tiktok",
+        "youtube",
+        "facebook"
+      ],
+      "publishMode": "post",
+      "visibility": "public",
+      "aiGenerated": true,
+      "tiktok": {},
+      "youtube": {
+        "tags": [
+          "bảo vệ ca đêm",
+          "kho vật thể cấm",
+          "nội quy sinh tồn",
+          "nghề lương 200 triệu"
+        ]
+      },
+      "facebook": {
+        "reel": true,
+        "tags": [
+          "bảo vệ ca đêm",
+          "kho vật thể cấm",
+          "nội quy sinh tồn",
+          "nghề lương 200 triệu"
+        ]
+      }
+    },
+    {
+      "id": "nghe-04",
+      "videoPath": "E:\\Tools\\ComfyColab\\outputs\\nghe_04_lau_kinh_thap_5000m\\nghe_04_lau_kinh_thap_5000m_vietsub_full.mp4",
+      "title": "Tập 04: Lau Kính Tòa Tháp 5.000m Xuyên Mây Lương 400 Triệu",
+      "description": "Lau kính tòa tháp cao 5.000m xuyên tầng mây lương 400 triệu/tháng — thấy bóng đi ngang sau kính tầng 900 vẫn phải cúi mặt lau tiếp! Anh em có dám nhận kèo này không?",
+      "hashtags": [
+        "laukinh",
+        "toathap5000m",
+        "camgiacmanh"
+      ],
+      "platforms": [
+        "tiktok",
+        "youtube",
+        "facebook"
+      ],
+      "publishMode": "post",
+      "visibility": "public",
+      "aiGenerated": true,
+      "tiktok": {},
+      "youtube": {
+        "tags": [
+          "lau kính tòa tháp",
+          "độ cao 5000m",
+          "công việc mạo hiểm",
+          "nghề lương 400 triệu"
+        ]
+      },
+      "facebook": {
+        "reel": true,
+        "tags": [
+          "lau kính tòa tháp",
+          "độ cao 5000m",
+          "công việc mạo hiểm",
+          "nghề lương 400 triệu"
+        ]
+      }
+    },
+    {
+      "id": "nghe-05",
+      "videoPath": "E:\\Tools\\ComfyColab\\outputs\\nghe_05_nha_khoa_khung_long_trex\\nghe_05_nha_khoa_khung_long_trex_merged.mp4",
+      "title": "Tập 05: Nha Sĩ Khám Răng Cho Khủng Long T-Rex Lương 600 Triệu",
+      "description": "Một ngày làm nha sĩ cạo cao răng cho khủng long T-Rex lương 600 triệu/tháng — lỡ quẹt trúng cái răng sâu bên trái là rụng tim! Bạn có dám nộp hồ sơ không?",
+      "hashtags": [
+        "khunglongtrex",
+        "nhasikhunglong",
+        "haihuoc"
+      ],
+      "platforms": [
+        "tiktok",
+        "youtube",
+        "facebook"
+      ],
+      "publishMode": "post",
+      "visibility": "public",
+      "aiGenerated": true,
+      "tiktok": {},
+      "youtube": {
+        "tags": [
+          "khủng long t-rex",
+          "nha sĩ khủng long",
+          "nghề lương 600 triệu",
+          "hài hước siêu thực"
+        ]
+      },
+      "facebook": {
+        "reel": true,
+        "tags": [
+          "khủng long t-rex",
+          "nha sĩ khủng long",
+          "nghề lương 600 triệu",
+          "hài hước siêu thực"
+        ]
+      }
+    },
+    {
+      "id": "nghe-06",
+      "videoPath": "E:\\Tools\\ComfyColab\\outputs\\nghe_06_truc_dem_tram_xang_sa_mac\\nghe_06_truc_dem_tram_xang_sa_mac_merged.mp4",
+      "title": "Tập 06: Trực Đêm Trạm Xăng Sa Mạc Không Có Trên Bản Đồ (350Tr)",
+      "description": "Trực đêm trạm xăng giữa sa mạc không có trên bản đồ lương 350 triệu/tháng — khách đi xe cổ không biển số trả hẳn đồng xu vàng cổ! Ai dám trực ca 0 giờ cùng không?",
+      "hashtags": [
+        "tramxangsamac",
+        "trucdem",
+        "bian"
+      ],
+      "platforms": [
+        "tiktok",
+        "youtube",
+        "facebook"
+      ],
+      "publishMode": "post",
+      "visibility": "public",
+      "aiGenerated": true,
+      "tiktok": {},
+      "youtube": {
+        "tags": [
+          "trạm xăng sa mạc",
+          "trực đêm bí ẩn",
+          "nội quy ca đêm",
+          "nghề lương 350 triệu"
+        ]
+      },
+      "facebook": {
+        "reel": true,
+        "tags": [
+          "trạm xăng sa mạc",
+          "trực đêm bí ẩn",
+          "nội quy ca đêm",
+          "nghề lương 350 triệu"
+        ]
+      }
+    },
+    {
+      "id": "nghe-07",
+      "videoPath": "E:\\Tools\\ComfyColab\\outputs\\nghe_07_don_phong_khach_san_nui_lua\\nghe_07_don_phong_khach_san_nui_lua_dub_nosub.mp4",
+      "title": "Tập 07: Dọn Phòng Khách Sạn Đáy Núi Lửa Dung Nham (450 Triệu)",
+      "description": "Dọn phòng khách sạn 5 sao ngay dưới đáy miệng núi lửa dung nham lương 450 triệu/tháng — đèn chuyển đỏ phải kéo rèm titan trong 5 giây! Anh em dám ứng tuyển không?",
+      "hashtags": [
+        "nuilua",
+        "dungnham",
+        "khachsan"
+      ],
+      "platforms": [
+        "tiktok",
+        "youtube",
+        "facebook"
+      ],
+      "publishMode": "post",
+      "visibility": "public",
+      "aiGenerated": true,
+      "tiktok": {},
+      "youtube": {
+        "tags": [
+          "khách sạn núi lửa",
+          "dung nham",
+          "dọn phòng khách sạn",
+          "nghề lương 450 triệu"
+        ]
+      },
+      "facebook": {
+        "reel": true,
+        "tags": [
+          "khách sạn núi lửa",
+          "dung nham",
+          "dọn phòng khách sạn",
+          "nghề lương 450 triệu"
+        ]
+      }
+    },
+    {
+      "id": "nghe-08",
+      "videoPath": "E:\\Tools\\ComfyColab\\outputs\\nghe_08_cho_an_thuy_cung_megalodon\\nghe_08_cho_an_thuy_cung_megalodon_dub_nosub.mp4",
+      "title": "Tập 08: Nhân Viên Cho Cá Mập Megalodon Ăn Lương 550 Triệu",
+      "description": "Cho cá mập tiền sử Megalodon ăn cá ngừ khổng lồ mỗi sáng lương 550 triệu/tháng — nước vừa xoáy phải lùi sau vạch vàng ngay! Hàm răng to gấp đôi tủ lạnh, ai dám làm?",
+      "hashtags": [
+        "megalodon",
+        "camap",
+        "thuycung"
+      ],
+      "platforms": [
+        "tiktok",
+        "youtube",
+        "facebook"
+      ],
+      "publishMode": "post",
+      "visibility": "public",
+      "aiGenerated": true,
+      "tiktok": {},
+      "youtube": {
+        "tags": [
+          "cá mập megalodon",
+          "thủy cung khổng lồ",
+          "cho cá mập ăn",
+          "nghề lương 550 triệu"
+        ]
+      },
+      "facebook": {
+        "reel": true,
+        "tags": [
+          "cá mập megalodon",
+          "thủy cung khổng lồ",
+          "cho cá mập ăn",
+          "nghề lương 550 triệu"
+        ]
+      }
+    },
+    {
+      "id": "nghe-09",
+      "videoPath": "E:\\Tools\\ComfyColab\\outputs\\nghe_09_tai_xe_xe_buyt_suong_mu_thoi_gian\\nghe_09_tai_xe_xe_buyt_suong_mu_thoi_gian_dub_nosub.mp4",
+      "title": "Tập 09: Tài Xế Xe Buýt 00:00 Xuyên Sương Mù Thời Gian (380Tr)",
+      "description": "Lái xe buýt tuyến cuối 00:00 xuyên sương mù thời gian lương 380 triệu/tháng — xe trống trơn nhưng chuông xin dừng tự reo cũng cấm nhìn gương chiếu hậu! Bạn dám cầm vô lăng không?",
+      "hashtags": [
+        "xebuyt0gio",
+        "xuyenthoigian",
+        "suongmu"
+      ],
+      "platforms": [
+        "tiktok",
+        "youtube",
+        "facebook"
+      ],
+      "publishMode": "post",
+      "visibility": "public",
+      "aiGenerated": true,
+      "tiktok": {},
+      "youtube": {
+        "tags": [
+          "xe buýt 0 giờ",
+          "xuyên không thời gian",
+          "tài xế ca đêm",
+          "nghề lương 380 triệu"
+        ]
+      },
+      "facebook": {
+        "reel": true,
+        "tags": [
+          "xe buýt 0 giờ",
+          "xuyên không thời gian",
+          "tài xế ca đêm",
+          "nghề lương 380 triệu"
+        ]
+      }
+    },
+    {
+      "id": "nghe-10",
+      "videoPath": "E:\\Tools\\ComfyColab\\outputs\\nghe_10_sua_bong_den_thap_quy_dao\\nghe_10_sua_bong_den_thap_quy_dao_dub_nosub.mp4",
+      "title": "Tập 10: Thay Bóng Đèn Đỉnh Tháp Quỹ Đạo Trái Đất (500 Triệu)",
+      "description": "Leo đỉnh tháp truyền hình ngoài quỹ đạo Trái Đất thay bóng đèn lương 500 triệu/tháng — rác vũ trụ bay sượt sát mặt tóe lửa! Nhìn xuống nguyên quả Địa Cầu, ai dám leo?",
+      "hashtags": [
+        "quydaocaidat",
+        "vutru",
+        "thaybongden"
+      ],
+      "platforms": [
+        "tiktok",
+        "youtube",
+        "facebook"
+      ],
+      "publishMode": "post",
+      "visibility": "public",
+      "aiGenerated": true,
+      "tiktok": {},
+      "youtube": {
+        "tags": [
+          "thay bóng đèn quỹ đạo",
+          "ngoài vũ trụ",
+          "công việc mạo hiểm",
+          "nghề lương 500 triệu"
+        ]
+      },
+      "facebook": {
+        "reel": true,
+        "tags": [
+          "thay bóng đèn quỹ đạo",
+          "ngoài vũ trụ",
+          "công việc mạo hiểm",
+          "nghề lương 500 triệu"
+        ]
+      }
+    },
+    {
+      "id": "nghe-11",
+      "videoPath": "E:\\Tools\\ComfyColab\\outputs\\nghe_11_soat_ve_ga_tau_am_13\\nghe_11_soat_ve_ga_tau_am_13_dub_nosub.mp4",
+      "title": "Tập 11: Soát Vé Ga Tàu Điện Ngầm Bỏ Hoang Tầng Âm 13 (320Tr)",
+      "description": "Soát vé ga tàu điện ngầm bỏ hoang tầng âm 13 lúc nửa đêm lương 320 triệu/tháng — bấm lỗ vé xong tuyệt đối cấm ngẩng lên nhìn mặt hành khách! Ai dám nộp CV ca trực này?",
+      "hashtags": [
+        "gatauma",
+        "tangam13",
+        "soatve"
+      ],
+      "platforms": [
+        "tiktok",
+        "youtube",
+        "facebook"
+      ],
+      "publishMode": "post",
+      "visibility": "public",
+      "aiGenerated": true,
+      "tiktok": {},
+      "youtube": {
+        "tags": [
+          "ga tàu tầng âm 13",
+          "nhân viên soát vé",
+          "nội quy ca đêm",
+          "nghề lương 320 triệu"
+        ]
+      },
+      "facebook": {
+        "reel": true,
+        "tags": [
+          "ga tàu tầng âm 13",
+          "nhân viên soát vé",
+          "nội quy ca đêm",
+          "nghề lương 320 triệu"
+        ]
+      }
+    },
+    {
+      "id": "nghe-12",
+      "videoPath": "E:\\Tools\\ComfyColab\\outputs\\nghe_12_gac_hai_dang_dao_bang_nam_cuc\\nghe_12_gac_hai_dang_dao_bang_nam_cuc_dub_nosub.mp4",
+      "title": "Tập 12: Gác Hải Đăng Đảo Băng Nam Cực Đêm 6 Tháng (420 Triệu)",
+      "description": "Gác hải đăng ngoài đảo băng Nam Cực mùa đêm dài 6 tháng lương 420 triệu/tháng — âm 50 độ thấy tàu cổ lướt ngang biển băng cũng không được tắt đèn! Bạn trụ nổi không?",
+      "hashtags": [
+        "haidang",
+        "namcuc",
+        "sinhton"
+      ],
+      "platforms": [
+        "tiktok",
+        "youtube",
+        "facebook"
+      ],
+      "publishMode": "post",
+      "visibility": "public",
+      "aiGenerated": true,
+      "tiktok": {},
+      "youtube": {
+        "tags": [
+          "gác hải đăng nam cực",
+          "đêm 6 tháng",
+          "đảo băng nam cực",
+          "nghề lương 420 triệu"
+        ]
+      },
+      "facebook": {
+        "reel": true,
+        "tags": [
+          "gác hải đăng nam cực",
+          "đêm 6 tháng",
+          "đảo băng nam cực",
+          "nghề lương 420 triệu"
+        ]
+      }
+    },
+    {
+      "id": "nghe-13",
+      "videoPath": "E:\\Tools\\ComfyColab\\outputs\\nghe_13_bao_tri_thang_may_khong_gian\\nghe_13_bao_tri_thang_may_khong_gian_dub_nosub.mp4",
+      "title": "Tập 13: Bảo Trì Thang Máy Không Gian Lên Vũ Trụ (480 Triệu)",
+      "description": "Làm kỹ sư bảo trì thang máy không gian chạy thẳng từ biển lên vũ trụ lương 480 triệu/tháng — ròng rọc kẹt cáp tóe lửa plasma ở độ cao 40km! Anh em dám lên ca không?",
+      "hashtags": [
+        "thangmaykhonggian",
+        "vutru",
+        "kysu"
+      ],
+      "platforms": [
+        "tiktok",
+        "youtube",
+        "facebook"
+      ],
+      "publishMode": "post",
+      "visibility": "public",
+      "aiGenerated": true,
+      "tiktok": {},
+      "youtube": {
+        "tags": [
+          "thang máy không gian",
+          "lên vũ trụ",
+          "kỹ sư bảo trì",
+          "nghề lương 480 triệu"
+        ]
+      },
+      "facebook": {
+        "reel": true,
+        "tags": [
+          "thang máy không gian",
+          "lên vũ trụ",
+          "kỹ sư bảo trì",
+          "nghề lương 480 triệu"
+        ]
+      }
+    },
+    {
+      "id": "nghe-14",
+      "videoPath": "E:\\Tools\\ComfyColab\\outputs\\nghe_14_thu_thu_thu_vien_sach_tu_bay\\nghe_14_thu_thu_thu_vien_sach_tu_bay_dub_nosub.mp4",
+      "title": "Tập 14: Thủ Thư Ca Đêm Thư Viện Sách Tự Bay Lương 280 Triệu",
+      "description": "Làm thủ thư ca đêm xếp sách tự bay tự lật trang lương 280 triệu/tháng — nghe nhàn tênh nhưng cuốn bìa đen khóa xích sắt đứt dây là cả thư viện nổi loạn! Bạn dám trực không?",
+      "hashtags": [
+        "thuvien",
+        "sachtubay",
+        "kybi"
+      ],
+      "platforms": [
+        "tiktok",
+        "youtube",
+        "facebook"
+      ],
+      "publishMode": "post",
+      "visibility": "public",
+      "aiGenerated": true,
+      "tiktok": {},
+      "youtube": {
+        "tags": [
+          "thư viện sách tự bay",
+          "thủ thư ca đêm",
+          "thế giới kỳ ảo",
+          "nghề lương 280 triệu"
+        ]
+      },
+      "facebook": {
+        "reel": true,
+        "tags": [
+          "thư viện sách tự bay",
+          "thủ thư ca đêm",
+          "thế giới kỳ ảo",
+          "nghề lương 280 triệu"
+        ]
+      }
+    },
+    {
+      "id": "nghe-15",
+      "videoPath": "E:\\Tools\\ComfyColab\\outputs\\nghe_15_sua_banh_rang_thap_dong_ho_may\\nghe_15_sua_banh_rang_thap_dong_ho_may_dub_nosub.mp4",
+      "title": "Tập 15: Sửa Bánh Răng Tháp Đồng Hồ Giữa Tầng Mây Bão (360Tr)",
+      "description": "Sửa bánh răng bên trong tháp đồng hồ khổng lồ giữa tầng mây bão lương 360 triệu/tháng — trước lúc chuông điểm 12 giờ phải bám chặt khung sắt! Ai dám leo lên tra dầu?",
+      "hashtags": [
+        "thapdongho",
+        "maybao",
+        "cokhi"
+      ],
+      "platforms": [
+        "tiktok",
+        "youtube",
+        "facebook"
+      ],
+      "publishMode": "post",
+      "visibility": "public",
+      "aiGenerated": true,
+      "tiktok": {},
+      "youtube": {
+        "tags": [
+          "tháp đồng hồ trên mây",
+          "sửa bánh răng",
+          "công việc trên cao",
+          "nghề lương 360 triệu"
+        ]
+      },
+      "facebook": {
+        "reel": true,
+        "tags": [
+          "tháp đồng hồ trên mây",
+          "sửa bánh răng",
+          "công việc trên cao",
+          "nghề lương 360 triệu"
+        ]
+      }
+    },
+    {
+      "id": "nghe-16",
+      "videoPath": "E:\\Tools\\ComfyColab\\outputs\\nghe_16_kiem_lam_rung_cay_tu_di_chuyen\\nghe_16_kiem_lam_rung_cay_tu_di_chuyen_dub_nosub.mp4",
+      "title": "Tập 16: Kiểm Lâm Tuần Đêm Khu Rừng Cây Cổ Thụ Biết Đi (390Tr)",
+      "description": "Tuần đêm khu rừng phát sáng nơi cây cổ thụ tự nhấc rễ di chuyển lương 390 triệu/tháng — thấy cây đang đi phải tắt đèn đứng im, cấm chạy cắt ngang! Bạn dám ứng tuyển không?",
+      "hashtags": [
+        "kiemlam",
+        "rungphatsang",
+        "caybietdi"
+      ],
+      "platforms": [
+        "tiktok",
+        "youtube",
+        "facebook"
+      ],
+      "publishMode": "post",
+      "visibility": "public",
+      "aiGenerated": true,
+      "tiktok": {},
+      "youtube": {
+        "tags": [
+          "rừng cây biết đi",
+          "kiểm lâm tuần đêm",
+          "rừng phát sáng",
+          "nghề lương 390 triệu"
+        ]
+      },
+      "facebook": {
+        "reel": true,
+        "tags": [
+          "rừng cây biết đi",
+          "kiểm lâm tuần đêm",
+          "rừng phát sáng",
+          "nghề lương 390 triệu"
+        ]
+      }
+    },
+    {
+      "id": "nghe-17",
+      "videoPath": "E:\\Tools\\ComfyColab\\outputs\\nghe_17_son_tau_pha_bang_tam_giac_quy\\nghe_17_son_tau_pha_bang_tam_giac_quy_dub_nosub.mp4",
+      "title": "Tập 17: Thợ Sơn Tàu Phá Băng Giữa Biển Tam Giác Quỷ (440Tr)",
+      "description": "Treo giàn lăn sơn thân tàu phá băng giữa vùng biển Tam Giác Quỷ sương mù xanh lương 440 triệu/tháng — nghe chuông tàu cổ trong sương cấm cúi nhìn nước! Ai dám cầm con lăn?",
+      "hashtags": [
+        "tamgiacquy",
+        "tauphabang",
+        "sontau"
+      ],
+      "platforms": [
+        "tiktok",
+        "youtube",
+        "facebook"
+      ],
+      "publishMode": "post",
+      "visibility": "public",
+      "aiGenerated": true,
+      "tiktok": {},
+      "youtube": {
+        "tags": [
+          "tam giác quỷ",
+          "tàu phá băng",
+          "thợ sơn tàu biển",
+          "nghề lương 440 triệu"
+        ]
+      },
+      "facebook": {
+        "reel": true,
+        "tags": [
+          "tam giác quỷ",
+          "tàu phá băng",
+          "thợ sơn tàu biển",
+          "nghề lương 440 triệu"
+        ]
+      }
+    },
+    {
+      "id": "nghe-18",
+      "videoPath": "E:\\Tools\\ComfyColab\\outputs\\nghe_18_dau_bep_quan_mi_vach_da_may\\nghe_18_dau_bep_quan_mi_vach_da_may_dub_nosub.mp4",
+      "title": "Tập 18: Đầu Bếp Quán Mì Treo Vách Đá Vực Mây 3.000m (340Tr)",
+      "description": "Đứng bếp trụng mì nóng trên vách đá dựng đứng cao 3.000m lương 340 triệu/tháng — gió vực tạt ngang mấy cũng cấm đổ giọt nước dùng kẻo ăn 1 sao! Bạn có dám cầm muôi không?",
+      "hashtags": [
+        "quanmivachda",
+        "daubep",
+        "amthuc"
+      ],
+      "platforms": [
+        "tiktok",
+        "youtube",
+        "facebook"
+      ],
+      "publishMode": "post",
+      "visibility": "public",
+      "aiGenerated": true,
+      "tiktok": {},
+      "youtube": {
+        "tags": [
+          "quán mì vách đá",
+          "đầu bếp trên mây",
+          "độ cao 3000m",
+          "nghề lương 340 triệu"
+        ]
+      },
+      "facebook": {
+        "reel": true,
+        "tags": [
+          "quán mì vách đá",
+          "đầu bếp trên mây",
+          "độ cao 3000m",
+          "nghề lương 340 triệu"
+        ]
+      }
+    },
+    {
+      "id": "nghe-19",
+      "videoPath": "E:\\Tools\\ComfyColab\\outputs\\nghe_19_thu_gom_set_dinh_nui_giong_bao\\nghe_19_thu_gom_set_dinh_nui_giong_bao_dub_nosub.mp4",
+      "title": "Tập 19: Kỹ Thuật Viên Thu Gom Sét Đỉnh Núi Giông Bão (520Tr)",
+      "description": "Lên đỉnh núi quanh năm giông bão thu gom tia sét vào bình tụ điện lương 520 triệu/tháng — sét đánh sáng trắng cách vài mét, phản xạ chậm là xong! Anh em dám nộp đơn không?",
+      "hashtags": [
+        "thugomset",
+        "giongbao",
+        "dinhnui"
+      ],
+      "platforms": [
+        "tiktok",
+        "youtube",
+        "facebook"
+      ],
+      "publishMode": "post",
+      "visibility": "public",
+      "aiGenerated": true,
+      "tiktok": {},
+      "youtube": {
+        "tags": [
+          "thu gom sét",
+          "đỉnh núi giông bão",
+          "kỹ thuật viên bắt sét",
+          "nghề lương 520 triệu"
+        ]
+      },
+      "facebook": {
+        "reel": true,
+        "tags": [
+          "thu gom sét",
+          "đỉnh núi giông bão",
+          "kỹ thuật viên bắt sét",
+          "nghề lương 520 triệu"
+        ]
+      }
+    },
+    {
+      "id": "nghe-20",
+      "videoPath": "E:\\Tools\\ComfyColab\\outputs\\nghe_20_tho_lan_lau_mai_vom_thanh_pho_bang\\nghe_20_tho_lan_lau_mai_vom_thanh_pho_bang_dub_nosub.mp4",
+      "title": "Tập 20: Thợ Lặn Lau Mái Kính Thành Phố Dưới Hồ Băng 2.000m",
+      "description": "Lặn sâu 2.000m dưới đáy hồ băng lau mái vòm kính cho cả thành phố ngầm lương 460 triệu/tháng — băng rơi đập nứt kính phải bắn keo áp suất ngay lập tức! Ai dám nhận kèo này?",
+      "hashtags": [
+        "tholan",
+        "thanhphongam",
+        "hobang"
+      ],
+      "platforms": [
+        "tiktok",
+        "youtube",
+        "facebook"
+      ],
+      "publishMode": "post",
+      "visibility": "public",
+      "aiGenerated": true,
+      "tiktok": {},
+      "youtube": {
+        "tags": [
+          "thành phố dưới đáy băng",
+          "thợ lặn lau kính",
+          "độ sâu 2000m",
+          "nghề lương 460 triệu"
+        ]
+      },
+      "facebook": {
+        "reel": true,
+        "tags": [
+          "thành phố dưới đáy băng",
+          "thợ lặn lau kính",
+          "độ sâu 2000m",
+          "nghề lương 460 triệu"
+        ]
+      }
+    },
+    {
+      "id": "nghe-21",
+      "videoPath": "E:\\Tools\\ComfyColab\\outputs\\nghe_21_khong_luu_san_bay_lung_ca_voi_bay\\nghe_21_khong_luu_san_bay_lung_ca_voi_bay_dub_nosub.mp4",
+      "title": "Tập 21: Điều Phối Sân Bay Trên Lưng Đàn Cá Voi Bay (540 Triệu)",
+      "description": "Điều phối không lưu sân bay nằm ngay trên lưng đàn cá voi bay giữa tầng mây lương 540 triệu/tháng — cá voi phun hơi cầu vồng ngay lúc máy bay chạm bánh! Bạn dám trực không?",
+      "hashtags": [
+        "cavoibay",
+        "sanbaytrenmay",
+        "khongluu"
+      ],
+      "platforms": [
+        "tiktok",
+        "youtube",
+        "facebook"
+      ],
+      "publishMode": "post",
+      "visibility": "public",
+      "aiGenerated": true,
+      "tiktok": {},
+      "youtube": {
+        "tags": [
+          "cá voi bay trên mây",
+          "điều phối không lưu",
+          "sân bay kỳ ảo",
+          "nghề lương 540 triệu"
+        ]
+      },
+      "facebook": {
+        "reel": true,
+        "tags": [
+          "cá voi bay trên mây",
+          "điều phối không lưu",
+          "sân bay kỳ ảo",
+          "nghề lương 540 triệu"
+        ]
+      }
+    },
+    {
+      "id": "nghe-22",
+      "videoPath": "E:\\Tools\\ComfyColab\\outputs\\nghe_22_sua_duong_ray_hang_tinh_the_5km\\nghe_22_sua_duong_ray_hang_tinh_the_5km_dub_nosub.mp4",
+      "title": "Tập 22: Sửa Đường Ray Xuyên Hang Tinh Thể Sâu 5km (410 Triệu)",
+      "description": "Sửa đường ray tàu hỏa xuyên hang động tinh thể thạch anh sâu 5km lương 410 triệu/tháng — nghe tinh thể ngân vang phải chạy khỏi ray trong 5 giây trước khi tàu lao tới!",
+      "hashtags": [
+        "hangtinhthe",
+        "suaduongray",
+        "tauhoa"
+      ],
+      "platforms": [
+        "tiktok",
+        "youtube",
+        "facebook"
+      ],
+      "publishMode": "post",
+      "visibility": "public",
+      "aiGenerated": true,
+      "tiktok": {},
+      "youtube": {
+        "tags": [
+          "hang động tinh thể",
+          "sửa đường ray",
+          "tàu tốc hành ngầm",
+          "nghề lương 410 triệu"
+        ]
+      },
+      "facebook": {
+        "reel": true,
+        "tags": [
+          "hang động tinh thể",
+          "sửa đường ray",
+          "tàu tốc hành ngầm",
+          "nghề lương 410 triệu"
+        ]
+      }
+    },
+    {
+      "id": "nghe-23",
+      "videoPath": "E:\\Tools\\ComfyColab\\outputs\\nghe_23_cham_soc_vuon_thuc_vat_an_thit\\nghe_23_cham_soc_vuon_thuc_vat_an_thit_dub_nosub.mp4",
+      "title": "Tập 23: Chăm Sóc Vườn Thực Vật Ăn Thịt Khổng Lồ (370 Triệu)",
+      "description": "Chăm sóc vườn ươm thực vật ăn thịt khổng lồ trong nhà kính phong tỏa lương 370 triệu/tháng — đút thịt xong phải rút kẹp thép trong 1 giây kẻo nó ngoạm luôn! Ai dám làm?",
+      "hashtags": [
+        "thucvatanthit",
+        "nhakinh",
+        "vuonuom"
+      ],
+      "platforms": [
+        "tiktok",
+        "youtube",
+        "facebook"
+      ],
+      "publishMode": "post",
+      "visibility": "public",
+      "aiGenerated": true,
+      "tiktok": {},
+      "youtube": {
+        "tags": [
+          "thực vật ăn thịt khổng lồ",
+          "chăm sóc nhà kính",
+          "cây bắt ruồi",
+          "nghề lương 370 triệu"
+        ]
+      },
+      "facebook": {
+        "reel": true,
+        "tags": [
+          "thực vật ăn thịt khổng lồ",
+          "chăm sóc nhà kính",
+          "cây bắt ruồi",
+          "nghề lương 370 triệu"
+        ]
+      }
+    },
+    {
+      "id": "nghe-24",
+      "videoPath": "E:\\Tools\\ComfyColab\\outputs\\nghe_24_pha_bang_cau_treo_dinh_nui_7000m\\nghe_24_pha_bang_cau_treo_dinh_nui_7000m_dub_nosub.mp4",
+      "title": "Tập 24: Phá Băng Cầu Treo Nối Hai Đỉnh Núi 7.000m (490 Triệu)",
+      "description": "Vác rìu đi phá băng trên cầu treo dây văng nối hai đỉnh núi tuyết cao 7.000m lương 490 triệu/tháng — tảng băng rơi làm cả cây cầu lắc ngang trên biển mây! Bạn có dám đi?",
+      "hashtags": [
+        "cautreo7000m",
+        "phabang",
+        "nuituyet"
+      ],
+      "platforms": [
+        "tiktok",
+        "youtube",
+        "facebook"
+      ],
+      "publishMode": "post",
+      "visibility": "public",
+      "aiGenerated": true,
+      "tiktok": {},
+      "youtube": {
+        "tags": [
+          "phá băng cầu treo",
+          "đỉnh núi 7000m",
+          "công việc trên cao",
+          "nghề lương 490 triệu"
+        ]
+      },
+      "facebook": {
+        "reel": true,
+        "tags": [
+          "phá băng cầu treo",
+          "đỉnh núi 7000m",
+          "công việc trên cao",
+          "nghề lương 490 triệu"
+        ]
+      }
+    },
+    {
+      "id": "nghe-25",
+      "videoPath": "E:\\Tools\\ComfyColab\\outputs\\nghe_25_dua_thu_cap_truot_dao_bay\\nghe_25_dua_thu_cap_truot_dao_bay_dub_nosub.mp4",
+      "title": "Tập 25: Người Đưa Thư Cáp Trượt Xuyên Đảo Bay Trên Mây (380Tr)",
+      "description": "Trượt cáp tốc độ cao đưa thư xuyên thành phố đảo bay trên mây lương 380 triệu/tháng — lao qua thác cầu vồng gặp đàn hải âu khổng lồ, ướt phong bì là trừ lương! Ai dám thử?",
+      "hashtags": [
+        "duathu",
+        "daobay",
+        "captruot"
+      ],
+      "platforms": [
+        "tiktok",
+        "youtube",
+        "facebook"
+      ],
+      "publishMode": "post",
+      "visibility": "public",
+      "aiGenerated": true,
+      "tiktok": {},
+      "youtube": {
+        "tags": [
+          "đưa thư đảo bay",
+          "trượt cáp trên mây",
+          "thành phố bay",
+          "nghề lương 380 triệu"
+        ]
+      },
+      "facebook": {
+        "reel": true,
+        "tags": [
+          "đưa thư đảo bay",
+          "trượt cáp trên mây",
+          "thành phố bay",
+          "nghề lương 380 triệu"
+        ]
+      }
+    },
+    {
+      "id": "nghe-26",
+      "videoPath": "E:\\Tools\\ComfyColab\\outputs\\nghe_26_bao_tri_lo_nang_luong_tau_ngam_5km\\nghe_26_bao_tri_lo_nang_luong_tau_ngam_5km_dub_nosub.mp4",
+      "title": "Tập 26: Bảo Trì Lõi Năng Lượng Tàu Ngầm Dài 5km (560 Triệu)",
+      "description": "Bảo trì cột lõi năng lượng cao 10 tầng sâu trong tàu ngầm thành phố dài 5km lương 560 triệu/tháng — lõi chuyển ánh tím phải xả van làm mát trong 4 giây! Ai dám ứng tuyển?",
+      "hashtags": [
+        "taungam5km",
+        "loinangluong",
+        "kysu"
+      ],
+      "platforms": [
+        "tiktok",
+        "youtube",
+        "facebook"
+      ],
+      "publishMode": "post",
+      "visibility": "public",
+      "aiGenerated": true,
+      "tiktok": {},
+      "youtube": {
+        "tags": [
+          "tàu ngầm thành phố",
+          "lõi năng lượng",
+          "kỹ sư bảo trì",
+          "nghề lương 560 triệu"
+        ]
+      },
+      "facebook": {
+        "reel": true,
+        "tags": [
+          "tàu ngầm thành phố",
+          "lõi năng lượng",
+          "kỹ sư bảo trì",
+          "nghề lương 560 triệu"
+        ]
+      }
+    },
+    {
+      "id": "nghe-27",
+      "videoPath": "E:\\Tools\\ComfyColab\\outputs\\nghe_27_tim_do_that_lac_me_cung_guong\\nghe_27_tim_do_that_lac_me_cung_guong_dub_nosub.mp4",
+      "title": "Tập 27: Tìm Đồ Thất Lạc Trong Mê Cung Gương Tự Xoay (330Tr)",
+      "description": "Tìm đồ thất lạc trong mê cung gương vô tận tự xoay mỗi 10 phút lương 330 triệu/tháng — sàn xoay là bám chặt sợi dây đỏ chạy ra, cấm nhìn lối trong gương! Bạn dám vào không?",
+      "hashtags": [
+        "mecungguong",
+        "timdothatlac",
+        "noiquy"
+      ],
+      "platforms": [
+        "tiktok",
+        "youtube",
+        "facebook"
+      ],
+      "publishMode": "post",
+      "visibility": "public",
+      "aiGenerated": true,
+      "tiktok": {},
+      "youtube": {
+        "tags": [
+          "mê cung gương vô tận",
+          "tìm đồ thất lạc",
+          "nội quy sinh tồn",
+          "nghề lương 330 triệu"
+        ]
+      },
+      "facebook": {
+        "reel": true,
+        "tags": [
+          "mê cung gương vô tận",
+          "tìm đồ thất lạc",
+          "nội quy sinh tồn",
+          "nghề lương 330 triệu"
+        ]
+      }
+    },
+    {
+      "id": "nghe-28",
+      "videoPath": "E:\\Tools\\ComfyColab\\outputs\\nghe_28_danh_bong_ve_tinh_gan_mat_troi\\nghe_28_danh_bong_ve_tinh_gan_mat_troi_dub_nosub.mp4",
+      "title": "Tập 28: Đánh Bóng Gương Vệ Tinh Sát Nhật Hoa Mặt Trời (650Tr)",
+      "description": "Đánh bóng gương vệ tinh năng lượng bay sát nhật hoa Mặt Trời lương 650 triệu/tháng — viền chắn nhiệt vừa ửng đỏ phải thu tay lùi vào râm trong 2 giây! Lương cao nhất series, ai dám làm?",
+      "hashtags": [
+        "vetinh",
+        "mattroi",
+        "vutru"
+      ],
+      "platforms": [
+        "tiktok",
+        "youtube",
+        "facebook"
+      ],
+      "publishMode": "post",
+      "visibility": "public",
+      "aiGenerated": true,
+      "tiktok": {},
+      "youtube": {
+        "tags": [
+          "đánh bóng vệ tinh",
+          "nhật hoa mặt trời",
+          "nghề lương 650 triệu",
+          "ngoài vũ trụ"
+        ]
+      },
+      "facebook": {
+        "reel": true,
+        "tags": [
+          "đánh bóng vệ tinh",
+          "nhật hoa mặt trời",
+          "nghề lương 650 triệu",
+          "ngoài vũ trụ"
+        ]
+      }
+    },
+    {
+      "id": "nghe-29",
+      "videoPath": "E:\\Tools\\ComfyColab\\outputs\\nghe_29_tuan_tra_ong_suoi_duoi_bang_siberia\\nghe_29_tuan_tra_ong_suoi_duoi_bang_siberia_dub_nosub.mp4",
+      "title": "Tập 29: Tuần Tra Ống Sưởi Dưới Băng Vĩnh Cửu Siberia (430Tr)",
+      "description": "Tuần tra đường ống sưởi khổng lồ sâu dưới băng vĩnh cửu Siberia lương 430 triệu/tháng — gioăng bung xì hơi nóng làm sập mảng băng trần ngay trước mặt! Anh em chịu nổi không?",
+      "hashtags": [
+        "siberia",
+        "bangvinhcuu",
+        "tuantra"
+      ],
+      "platforms": [
+        "tiktok",
+        "youtube",
+        "facebook"
+      ],
+      "publishMode": "post",
+      "visibility": "public",
+      "aiGenerated": true,
+      "tiktok": {},
+      "youtube": {
+        "tags": [
+          "băng vĩnh cửu siberia",
+          "tuần tra hầm băng",
+          "đường ống sưởi",
+          "nghề lương 430 triệu"
+        ]
+      },
+      "facebook": {
+        "reel": true,
+        "tags": [
+          "băng vĩnh cửu siberia",
+          "tuần tra hầm băng",
+          "đường ống sưởi",
+          "nghề lương 430 triệu"
+        ]
+      }
+    }
+  ]
+}

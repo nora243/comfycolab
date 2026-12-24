@@ -893,6 +893,84 @@ class BatchEndToEndAppTests(unittest.TestCase):
             finally:
                 tk_root.destroy()
 
+    def test_batch_auto_merge_dub_without_subtitles_option(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_root = pathlib.Path(tmp)
+            tk_root, app = self._create_app(tmp_root)
+            try:
+                # Mutually exclusive checkbox toggles
+                app.var_batch_auto_merge.set(True)
+                app._on_toggle_batch_auto_merge()
+                self.assertTrue(app.var_batch_auto_merge.get())
+                self.assertFalse(app.var_batch_auto_merge_dub_nosub.get())
+
+                app.var_batch_auto_merge_dub_nosub.set(True)
+                app._on_toggle_batch_auto_merge_dub_nosub()
+                self.assertTrue(app.var_batch_auto_merge_dub_nosub.get())
+                self.assertFalse(app.var_batch_auto_merge.get())
+
+                # Even when Tab 5 has burn_sub=True and tts_enabled=False,
+                # the batch dub-without-sub option must force burn_subtitles=False
+                # and tts_config.enabled=True.
+                app.var_post_burn_sub.set(True)
+                app.var_post_tts_enabled.set(False)
+
+                _write_dummy_png(app.assets_dir / "BG.png")
+                s1 = _write_json(
+                    tmp_root / "01_dub_nosub.json",
+                    _make_script_dict(
+                        "dub_nosub_p1",
+                        "Dub No Sub Ep 1",
+                        assets={"BG": {"type": "environment", "file": "BG.png"}},
+                        shots=[_make_shot("SHOT_01", ["BG"])],
+                    ),
+                )
+                # Pre-create the rendered shot so batch jumps straight to merge
+                shot_out = _write_dummy_mp4(app.outputs_dir / "dub_nosub_p1" / "SHOT_01.mp4")
+                (app.outputs_dir / "dub_nosub_p1" / "state.json").write_text(
+                    json.dumps({"SHOT_01": {"status": "done", "output_file": str(shot_out)}}),
+                    encoding="utf-8",
+                )
+                app.add_batch_script_paths([s1])
+
+                captured: list[dict[str, Any]] = []
+
+                def _fake_assemble(
+                    clips: Any,
+                    out_path: pathlib.Path,
+                    **kwargs: Any,
+                ) -> tuple[bool, str]:
+                    _write_dummy_mp4(out_path)
+                    captured.append(
+                        {
+                            "out_name": out_path.name,
+                            "burn_subtitles": kwargs.get("burn_subtitles"),
+                            "tts_enabled": bool(
+                                kwargs.get("tts_config") and kwargs["tts_config"].enabled
+                            ),
+                        }
+                    )
+                    return True, f"Merged {len(clips)} clips"
+
+                with mock.patch(
+                    "h3_director.app.assemble_video_with_subtitles",
+                    side_effect=_fake_assemble,
+                ), mock.patch.object(
+                    messagebox, "showinfo"
+                ), mock.patch.object(
+                    messagebox, "showwarning"
+                ), mock.patch.object(
+                    messagebox, "showerror"
+                ):
+                    self._run_in_mainloop(tk_root, app, app._on_start_batch_production)
+
+                self.assertEqual(len(captured), 1)
+                self.assertFalse(captured[0]["burn_subtitles"])
+                self.assertTrue(captured[0]["tts_enabled"])
+                self.assertEqual(captured[0]["out_name"], "dub_nosub_p1_dub_nosub.mp4")
+            finally:
+                tk_root.destroy()
+
 
 if __name__ == "__main__":
     unittest.main()

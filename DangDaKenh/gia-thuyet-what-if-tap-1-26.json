@@ -1,0 +1,1076 @@
+{
+  "version": 1,
+  "platforms": [
+    "tiktok",
+    "youtube",
+    "facebook"
+  ],
+  "profiles": {
+    "tiktok": "hunterhearshort@gmail.com",
+    "youtube": "hoangson.hut@gmail.com",
+    "facebook": "giadungeur@gmail.com"
+  },
+  "pacing": {
+    "preset": "natural",
+    "delayBetweenVideosSec": [
+      180,
+      420
+    ],
+    "typingDelayMs": [
+      45,
+      130
+    ],
+    "actionDelayMs": [
+      900,
+      2600
+    ],
+    "reviewBeforePostSec": [
+      4,
+      10
+    ],
+    "longBreakEvery": 4,
+    "longBreakSec": [
+      600,
+      1200
+    ],
+    "activeWindow": {
+      "enabled": false,
+      "start": "08:00",
+      "end": "23:00"
+    }
+  },
+  "tiktokSchedule": {
+    "enabled": true,
+    "maxPerDay": 4,
+    "slots": [
+      "08:00",
+      "12:00",
+      "16:00",
+      "20:00"
+    ],
+    "startDate": null
+  },
+  "youtubeSchedule": {
+    "enabled": true,
+    "maxPerDay": 6,
+    "slots": [
+      "08:00",
+      "11:00",
+      "14:00",
+      "17:00",
+      "20:00",
+      "23:00"
+    ],
+    "startDate": null
+  },
+  "facebookSchedule": {
+    "enabled": true,
+    "maxPerDay": 6,
+    "slots": [
+      "08:00",
+      "11:00",
+      "14:00",
+      "17:00",
+      "20:00",
+      "23:00"
+    ],
+    "startDate": null
+  },
+  "defaults": {
+    "publishMode": "post",
+    "visibility": "public",
+    "allowComment": true,
+    "allowReuse": true,
+    "aiGenerated": true,
+    "discloseContent": false,
+    "waitForChecks": true,
+    "maxChecksWaitSec": 90,
+    "hashtags": [
+      "giathuyetwhatif",
+      "dieugixayraneu",
+      "khoahoc",
+      "xuhuong",
+      "shorts"
+    ],
+    "youtube": {
+      "madeForKids": false,
+      "alteredContent": true,
+      "autoAddShortsTag": true,
+      "tags": [
+        "giả thuyết siêu thực",
+        "điều gì xảy ra nếu",
+        "khoa học thú vị",
+        "shorts việt nam"
+      ]
+    },
+    "facebook": {
+      "reel": true,
+      "pageName": "Cười Cái Coi",
+      "assetId": "1532480413668987"
+    }
+  },
+  "videos": [
+    {
+      "id": "wi-01",
+      "videoPath": "E:\\Tools\\ComfyColab\\outputs\\wi_01_mat_trong_luc_5_giay\\wi_01_mat_trong_luc_5_giay_merged.mp4",
+      "title": "Tập 01: Điều Gì Xảy Ra Nếu Trọng Lực Biến Mất Đúng 5 Giây?",
+      "description": "Chỉ 5 giây mất trọng lực, nước sông và ô tô bay lơ lửng rồi đổ ập xuống tạo sóng bụi mịt mù! Nếu chuyện này xảy ra ngay lúc này bạn đang ở đâu? Bình luận bên dưới nhé!",
+      "hashtags": [
+        "mattrongluc",
+        "traidat",
+        "khampha"
+      ],
+      "platforms": [
+        "tiktok",
+        "youtube",
+        "facebook"
+      ],
+      "publishMode": "post",
+      "visibility": "public",
+      "aiGenerated": true,
+      "tiktok": {},
+      "youtube": {
+        "tags": [
+          "mất trọng lực 5 giây",
+          "trọng lực trái đất",
+          "giả thuyết khoa học",
+          "what if việt nam"
+        ]
+      },
+      "facebook": {
+        "reel": true,
+        "tags": [
+          "mất trọng lực 5 giây",
+          "trọng lực trái đất",
+          "giả thuyết khoa học",
+          "what if việt nam"
+        ]
+      }
+    },
+    {
+      "id": "wi-02",
+      "videoPath": "E:\\Tools\\ComfyColab\\outputs\\wi_02_nuoc_bien_boc_hoi_1_phut\\wi_02_nuoc_bien_boc_hoi_1_phut_merged.mp4",
+      "title": "Tập 02: Điều Gì Xảy Ra Nếu Toàn Bộ Nước Biển Bốc Hơi Trong 1 Phút?",
+      "description": "Toàn bộ đại dương bốc hơi chỉ trong 1 phút tụ thành siêu bão sét tím phủ kín bầu trời và bão bụi muối càn quét đáy biển cạn! Khung cảnh thật sự khó tin — bạn nghĩ nhân loại có trụ nổi không?",
+      "hashtags": [
+        "daiduong",
+        "nuocbien",
+        "sieubao"
+      ],
+      "platforms": [
+        "tiktok",
+        "youtube",
+        "facebook"
+      ],
+      "publishMode": "post",
+      "visibility": "public",
+      "aiGenerated": true,
+      "tiktok": {},
+      "youtube": {
+        "tags": [
+          "nước biển bốc hơi",
+          "đại dương biến mất",
+          "siêu bão sét",
+          "khoa học vũ trụ"
+        ]
+      },
+      "facebook": {
+        "reel": true,
+        "tags": [
+          "nước biển bốc hơi",
+          "đại dương biến mất",
+          "siêu bão sét",
+          "khoa học vũ trụ"
+        ]
+      }
+    },
+    {
+      "id": "wi-03",
+      "videoPath": "E:\\Tools\\ComfyColab\\outputs\\wi_03_mat_troi_tat_24_gio\\wi_03_mat_troi_tat_24_gio_merged.mp4",
+      "title": "Tập 03: Điều Gì Xảy Ra Nếu Mặt Trời Tắt Nắng Đúng 24 Giờ?",
+      "description": "Mặt Trời đột ngột tắt nắng 24 tiếng: tới giờ 24 mặt sông đóng băng nứt toác, tuyết rơi dày đặc ngay giữa thành phố nhiệt đới! Bạn sẽ làm gì đầu tiên nếu bầu trời bỗng tối đen?",
+      "hashtags": [
+        "mattroi",
+        "banggia",
+        "vutru"
+      ],
+      "platforms": [
+        "tiktok",
+        "youtube",
+        "facebook"
+      ],
+      "publishMode": "post",
+      "visibility": "public",
+      "aiGenerated": true,
+      "tiktok": {},
+      "youtube": {
+        "tags": [
+          "mặt trời tắt 24 giờ",
+          "trái đất đóng băng",
+          "giả thuyết vũ trụ",
+          "khám phá khoa học"
+        ]
+      },
+      "facebook": {
+        "reel": true,
+        "tags": [
+          "mặt trời tắt 24 giờ",
+          "trái đất đóng băng",
+          "giả thuyết vũ trụ",
+          "khám phá khoa học"
+        ]
+      }
+    },
+    {
+      "id": "wi-04",
+      "videoPath": "E:\\Tools\\ComfyColab\\outputs\\wi_04_loai_nguoi_bien_mat\\wi_04_loai_nguoi_bien_mat_dub_nosub.mp4",
+      "title": "Tập 04: Điều Gì Xảy Ra Nếu Loài Người Đột Ngột Biến Mất Khỏi Trái Đất?",
+      "description": "Nếu loài người biến mất không dấu vết, chỉ sau 10 năm kính nhà chọc trời nứt vỡ, dây leo và suối mưa nuốt chửng cả đại lộ! Trái Đất có trở nên tươi đẹp hơn không? Chia sẻ suy nghĩ của bạn nhé!",
+      "hashtags": [
+        "loainguoibienmat",
+        "thiennhien",
+        "traidat"
+      ],
+      "platforms": [
+        "tiktok",
+        "youtube",
+        "facebook"
+      ],
+      "publishMode": "post",
+      "visibility": "public",
+      "aiGenerated": true,
+      "tiktok": {},
+      "youtube": {
+        "tags": [
+          "loài người biến mất",
+          "thế giới không con người",
+          "thiên nhiên hồi sinh",
+          "giả thuyết what if"
+        ]
+      },
+      "facebook": {
+        "reel": true,
+        "tags": [
+          "loài người biến mất",
+          "thế giới không con người",
+          "thiên nhiên hồi sinh",
+          "giả thuyết what if"
+        ]
+      }
+    },
+    {
+      "id": "wi-05",
+      "videoPath": "E:\\Tools\\ComfyColab\\outputs\\wi_05_mat_trang_bien_mat\\wi_05_mat_trang_bien_mat_dub_nosub.mp4",
+      "title": "Tập 05: Điều Gì Xảy Ra Nếu Mặt Trăng Đột Ngột Biến Mất Đêm Nay?",
+      "description": "Không còn Mặt Trăng giữ cân bằng, trục Trái Đất chao đảo tạo ra siêu bão tuyết cực đoan vùi lấp cả những bãi biển nhiệt đới nắng ấm! Hóa ra Mặt Trăng quan trọng đến mức này!",
+      "hashtags": [
+        "mattrang",
+        "vutru",
+        "thienvan"
+      ],
+      "platforms": [
+        "tiktok",
+        "youtube",
+        "facebook"
+      ],
+      "publishMode": "post",
+      "visibility": "public",
+      "aiGenerated": true,
+      "tiktok": {},
+      "youtube": {
+        "tags": [
+          "mặt trăng biến mất",
+          "thủy triều trái đất",
+          "khí hậu cực đoan",
+          "thiên văn học"
+        ]
+      },
+      "facebook": {
+        "reel": true,
+        "tags": [
+          "mặt trăng biến mất",
+          "thủy triều trái đất",
+          "khí hậu cực đoan",
+          "thiên văn học"
+        ]
+      }
+    },
+    {
+      "id": "wi-06",
+      "videoPath": "E:\\Tools\\ComfyColab\\outputs\\wi_06_oxy_tang_gap_doi\\wi_06_oxy_tang_gap_doi_dub_nosub.mp4",
+      "title": "Tập 06: Điều Gì Xảy Ra Nếu Lượng Oxy Trên Trái Đất Tăng Gấp Đôi?",
+      "description": "Tưởng nhiều oxy sẽ khỏe hơn, ai ngờ chỉ một tia sét nhỏ cũng thổi bùng bức tường lửa trắng thiêu rụi cả cánh rừng ẩm ướt! Bạn có bất ngờ với cú bẻ lái khoa học này không?",
+      "hashtags": [
+        "oxytanggapdoi",
+        "kienthucthuvi",
+        "khiquyen"
+      ],
+      "platforms": [
+        "tiktok",
+        "youtube",
+        "facebook"
+      ],
+      "publishMode": "post",
+      "visibility": "public",
+      "aiGenerated": true,
+      "tiktok": {},
+      "youtube": {
+        "tags": [
+          "oxy tăng gấp đôi",
+          "khí quyển trái đất",
+          "kiến thức khoa học",
+          "sự thật thú vị"
+        ]
+      },
+      "facebook": {
+        "reel": true,
+        "tags": [
+          "oxy tăng gấp đôi",
+          "khí quyển trái đất",
+          "kiến thức khoa học",
+          "sự thật thú vị"
+        ]
+      }
+    },
+    {
+      "id": "wi-07",
+      "videoPath": "E:\\Tools\\ComfyColab\\outputs\\wi_07_trai_dat_ngung_quay_1_giay\\wi_07_trai_dat_ngung_quay_1_giay_dub_nosub.mp4",
+      "title": "Tập 07: Điều Gì Xảy Ra Nếu Trái Đất Ngừng Quay Đúng 1 Giây?",
+      "description": "Chỉ một cái phanh gấp kéo dài đúng 1 giây, quán tính khủng khiếp làm vỏ Trái Đất nứt toác và kính cao ốc đổ ào xuống đại lộ giữa cơn bão bụi! Xem xong mới thấy 1 giây kinh khủng cỡ nào!",
+      "hashtags": [
+        "traidatngungquay",
+        "vatly",
+        "khampha"
+      ],
+      "platforms": [
+        "tiktok",
+        "youtube",
+        "facebook"
+      ],
+      "publishMode": "post",
+      "visibility": "public",
+      "aiGenerated": true,
+      "tiktok": {},
+      "youtube": {
+        "tags": [
+          "trái đất ngừng quay",
+          "lực quán tính",
+          "giả thuyết vật lý",
+          "khoa học dễ hiểu"
+        ]
+      },
+      "facebook": {
+        "reel": true,
+        "tags": [
+          "trái đất ngừng quay",
+          "lực quán tính",
+          "giả thuyết vật lý",
+          "khoa học dễ hiểu"
+        ]
+      }
+    },
+    {
+      "id": "wi-08",
+      "videoPath": "E:\\Tools\\ComfyColab\\outputs\\wi_08_bang_hai_cuc_tan_1_dem\\wi_08_bang_hai_cuc_tan_1_dem_dub_nosub.mp4",
+      "title": "Tập 08: Điều Gì Xảy Ra Nếu Băng Hai Cực Tan Chảy Chỉ Sau 1 Đêm?",
+      "description": "Toàn bộ băng Bắc Cực và Nam Cực tan sạch trong một đêm, sóng biển dâng 70 mét đập vỡ kính tầng 10 cuộn xiết qua hẻm cao ốc! Thành phố nơi bạn sống liệu có bị ngập không?",
+      "hashtags": [
+        "bangtan",
+        "nuocbiendang",
+        "biendoikhihau"
+      ],
+      "platforms": [
+        "tiktok",
+        "youtube",
+        "facebook"
+      ],
+      "publishMode": "post",
+      "visibility": "public",
+      "aiGenerated": true,
+      "tiktok": {},
+      "youtube": {
+        "tags": [
+          "băng hai cực tan",
+          "nước biển dâng 70m",
+          "biến đổi khí hậu",
+          "đại hồng thủy"
+        ]
+      },
+      "facebook": {
+        "reel": true,
+        "tags": [
+          "băng hai cực tan",
+          "nước biển dâng 70m",
+          "biến đổi khí hậu",
+          "đại hồng thủy"
+        ]
+      }
+    },
+    {
+      "id": "wi-09",
+      "videoPath": "E:\\Tools\\ComfyColab\\outputs\\wi_09_nhay_xuyen_tam_trai_dat\\wi_09_nhay_xuyen_tam_trai_dat_dub_nosub.mp4",
+      "title": "Tập 09: Điều Gì Xảy Ra Nếu Nhảy Xuống Hầm Xuyên Tâm Trái Đất?",
+      "description": "Giả sử có đường hầm xuyên thẳng tâm Trái Đất: phút 21 bạn lao qua lõi sắt trắng rực không trọng lực rồi quán tính đẩy vọt sang đầu bên kia! Bạn có dám nhảy thử chuyến tàu tốc hành này không?",
+      "hashtags": [
+        "xuyentamtraidat",
+        "loitraidat",
+        "vatly"
+      ],
+      "platforms": [
+        "tiktok",
+        "youtube",
+        "facebook"
+      ],
+      "publishMode": "post",
+      "visibility": "public",
+      "aiGenerated": true,
+      "tiktok": {},
+      "youtube": {
+        "tags": [
+          "nhảy xuyên tâm trái đất",
+          "lõi trái đất",
+          "đường hầm xuyên trái đất",
+          "giả thuyết thú vị"
+        ]
+      },
+      "facebook": {
+        "reel": true,
+        "tags": [
+          "nhảy xuyên tâm trái đất",
+          "lõi trái đất",
+          "đường hầm xuyên trái đất",
+          "giả thuyết thú vị"
+        ]
+      }
+    },
+    {
+      "id": "wi-10",
+      "videoPath": "E:\\Tools\\ComfyColab\\outputs\\wi_10_sahara_hoa_rung_nhiet_doi\\wi_10_sahara_hoa_rung_nhiet_doi_dub_nosub.mp4",
+      "title": "Tập 10: Điều Gì Xảy Ra Nếu Sa Mạc Sahara Thành Rừng Nhiệt Đới?",
+      "description": "Cú bẻ lái khoa học ít ai ngờ: nếu sa mạc Sahara phủ kín rừng xanh thì rừng Amazon bên kia đại dương lại héo úa vì mất nguồn bụi khoáng quý giá! Tự nhiên thật kỳ diệu phải không?",
+      "hashtags": [
+        "sahara",
+        "amazon",
+        "kienthucthuvi"
+      ],
+      "platforms": [
+        "tiktok",
+        "youtube",
+        "facebook"
+      ],
+      "publishMode": "post",
+      "visibility": "public",
+      "aiGenerated": true,
+      "tiktok": {},
+      "youtube": {
+        "tags": [
+          "sa mạc sahara hóa rừng",
+          "rừng amazon",
+          "hệ sinh thái trái đất",
+          "sự thật bất ngờ"
+        ]
+      },
+      "facebook": {
+        "reel": true,
+        "tags": [
+          "sa mạc sahara hóa rừng",
+          "rừng amazon",
+          "hệ sinh thái trái đất",
+          "sự thật bất ngờ"
+        ]
+      }
+    },
+    {
+      "id": "wi-11",
+      "videoPath": "E:\\Tools\\ComfyColab\\outputs\\wi_11_trai_dat_co_vanh_dai_sao_tho\\wi_11_trai_dat_co_vanh_dai_sao_tho_dub_nosub.mp4",
+      "title": "Tập 11: Điều Gì Xảy Ra Nếu Trái Đất Có Vành Đai Giống Sao Thổ?",
+      "description": "Bầu trời Trái Đất sẽ đẹp choáng ngợp với vành đai băng khổng lồ, nhưng tảng băng rơi vào khí quyển sẽ bùng cháy thành mưa sao băng rực sáng khắp nơi! Đẹp nhưng có đáng đánh đổi không?",
+      "hashtags": [
+        "vanhdaisaotho",
+        "thienvan",
+        "vutru"
+      ],
+      "platforms": [
+        "tiktok",
+        "youtube",
+        "facebook"
+      ],
+      "publishMode": "post",
+      "visibility": "public",
+      "aiGenerated": true,
+      "tiktok": {},
+      "youtube": {
+        "tags": [
+          "trái đất có vành đai sao thổ",
+          "mưa sao băng",
+          "khám phá vũ trụ",
+          "thiên văn thú vị"
+        ]
+      },
+      "facebook": {
+        "reel": true,
+        "tags": [
+          "trái đất có vành đai sao thổ",
+          "mưa sao băng",
+          "khám phá vũ trụ",
+          "thiên văn thú vị"
+        ]
+      }
+    },
+    {
+      "id": "wi-12",
+      "videoPath": "E:\\Tools\\ComfyColab\\outputs\\wi_12_mat_internet_toan_cau_7_ngay\\wi_12_mat_internet_toan_cau_7_ngay_dub_nosub.mp4",
+      "title": "Tập 12: Điều Gì Xảy Ra Nếu Toàn Cầu Mất Internet Đúng 7 Ngày?",
+      "description": "Không chỉ mất mạng xã hội — mất internet 7 ngày khiến thanh toán ngân hàng đóng băng, cảng biển và chuỗi cung ứng toàn cầu tê liệt hoàn toàn! Bạn có sẵn tiền mặt để sống qua 1 tuần không?",
+      "hashtags": [
+        "matinternet",
+        "congnghe",
+        "cuocsong"
+      ],
+      "platforms": [
+        "tiktok",
+        "youtube",
+        "facebook"
+      ],
+      "publishMode": "post",
+      "visibility": "public",
+      "aiGenerated": true,
+      "tiktok": {},
+      "youtube": {
+        "tags": [
+          "mất internet toàn cầu",
+          "không có mạng 7 ngày",
+          "công nghệ và đời sống",
+          "giả thuyết thực tế"
+        ]
+      },
+      "facebook": {
+        "reel": true,
+        "tags": [
+          "mất internet toàn cầu",
+          "không có mạng 7 ngày",
+          "công nghệ và đời sống",
+          "giả thuyết thực tế"
+        ]
+      }
+    },
+    {
+      "id": "wi-13",
+      "videoPath": "E:\\Tools\\ComfyColab\\outputs\\wi_13_trai_dat_to_gap_doi\\wi_13_trai_dat_to_gap_doi_dub_nosub.mp4",
+      "title": "Tập 13: Điều Gì Xảy Ra Nếu Trái Đất Đột Ngột To Gấp Đôi?",
+      "description": "Trái Đất lớn gấp đôi không giúp đất rộng dễ sống hơn — trái lại trọng lực tăng gấp đôi khiến cây cổ thụ gãy đổ, núi đá lở ầm ầm và bước chân con người nặng trĩu! Xem ngay điều gì diễn ra nhé!",
+      "hashtags": [
+        "traidattogapdoi",
+        "trongluc",
+        "vutru"
+      ],
+      "platforms": [
+        "tiktok",
+        "youtube",
+        "facebook"
+      ],
+      "publishMode": "post",
+      "visibility": "public",
+      "aiGenerated": true,
+      "tiktok": {},
+      "youtube": {
+        "tags": [
+          "trái đất to gấp đôi",
+          "trọng lực tăng gấp đôi",
+          "khoa học hành tinh",
+          "giả thuyết thú vị"
+        ]
+      },
+      "facebook": {
+        "reel": true,
+        "tags": [
+          "trái đất to gấp đôi",
+          "trọng lực tăng gấp đôi",
+          "khoa học hành tinh",
+          "giả thuyết thú vị"
+        ]
+      }
+    },
+    {
+      "id": "wi-14",
+      "videoPath": "E:\\Tools\\ComfyColab\\outputs\\wi_14_nui_lua_phun_trao_cung_luc\\wi_14_nui_lua_phun_trao_cung_luc_dub_nosub.mp4",
+      "title": "Tập 14: Điều Gì Xảy Ra Nếu Mọi Núi Lửa Trên Trái Đất Cùng Phun Trào?",
+      "description": "Hàng nghìn ngọn núi lửa đồng loạt thức giấc: mưa tro xám phủ kín các thành phố xa xôi, sóng xung kích rung kính mở đầu cho mùa đông núi lửa kéo dài! Kịch bản thiên tai đáng sợ nhất hành tinh!",
+      "hashtags": [
+        "nuilua",
+        "thientai",
+        "traidat"
+      ],
+      "platforms": [
+        "tiktok",
+        "youtube",
+        "facebook"
+      ],
+      "publishMode": "post",
+      "visibility": "public",
+      "aiGenerated": true,
+      "tiktok": {},
+      "youtube": {
+        "tags": [
+          "núi lửa phun trào cùng lúc",
+          "mùa đông núi lửa",
+          "địa chất trái đất",
+          "kịch bản thảm họa"
+        ]
+      },
+      "facebook": {
+        "reel": true,
+        "tags": [
+          "núi lửa phun trào cùng lúc",
+          "mùa đông núi lửa",
+          "địa chất trái đất",
+          "kịch bản thảm họa"
+        ]
+      }
+    },
+    {
+      "id": "wi-15",
+      "videoPath": "E:\\Tools\\ComfyColab\\outputs\\wi_15_nuoc_bien_bien_thanh_nuoc_ngot\\wi_15_nuoc_bien_bien_thanh_nuoc_ngot_dub_nosub.mp4",
+      "title": "Tập 15: Điều Gì Xảy Ra Nếu Toàn Bộ Nước Biển Biến Thành Nước Ngọt?",
+      "description": "Tưởng cả thế giới hết lo thiếu nước uống, ai ngờ không còn muối hạ điểm đông khiến đại dương đóng băng sớm, khóa cứng hàng loạt tàu biển khổng lồ! Bạn có đoán ra kết quả này không?",
+      "hashtags": [
+        "nuocbien",
+        "nuocngot",
+        "kienthuc"
+      ],
+      "platforms": [
+        "tiktok",
+        "youtube",
+        "facebook"
+      ],
+      "publishMode": "post",
+      "visibility": "public",
+      "aiGenerated": true,
+      "tiktok": {},
+      "youtube": {
+        "tags": [
+          "nước biển thành nước ngọt",
+          "đại dương đóng băng",
+          "kiến thức địa lý",
+          "khoa học thú vị"
+        ]
+      },
+      "facebook": {
+        "reel": true,
+        "tags": [
+          "nước biển thành nước ngọt",
+          "đại dương đóng băng",
+          "kiến thức địa lý",
+          "khoa học thú vị"
+        ]
+      }
+    },
+    {
+      "id": "wi-16",
+      "videoPath": "E:\\Tools\\ComfyColab\\outputs\\wi_16_thoi_gian_cham_lai_100_lan\\wi_16_thoi_gian_cham_lai_100_lan_dub_nosub.mp4",
+      "title": "Tập 16: Điều Gì Xảy Ra Nếu Thời Gian Chậm Lại 100 Lần Trong 10 Phút?",
+      "description": "Mọi giọt mưa đứng im giữa không trung, và đúng phút thứ 10 khi thời gian bật lại tức thì, sóng nước cùng mọi âm thanh ùa về nổ vang cùng lúc! Nếu có 10 phút này bạn sẽ làm gì?",
+      "hashtags": [
+        "thoigian",
+        "sieuhoangtuong",
+        "vatly"
+      ],
+      "platforms": [
+        "tiktok",
+        "youtube",
+        "facebook"
+      ],
+      "publishMode": "post",
+      "visibility": "public",
+      "aiGenerated": true,
+      "tiktok": {},
+      "youtube": {
+        "tags": [
+          "thời gian chậm lại 100 lần",
+          "ngưng đọng thời gian",
+          "giả thuyết siêu thực",
+          "vật lý thú vị"
+        ]
+      },
+      "facebook": {
+        "reel": true,
+        "tags": [
+          "thời gian chậm lại 100 lần",
+          "ngưng đọng thời gian",
+          "giả thuyết siêu thực",
+          "vật lý thú vị"
+        ]
+      }
+    },
+    {
+      "id": "wi-17",
+      "videoPath": "E:\\Tools\\ComfyColab\\outputs\\wi_17_cay_xanh_bien_mat_1_ngay\\wi_17_cay_xanh_bien_mat_1_ngay_dub_nosub.mp4",
+      "title": "Tập 17: Điều Gì Xảy Ra Nếu Tất Cả Cây Xanh Biến Mất Đúng 1 Ngày?",
+      "description": "Chỉ một ngày không còn rừng chắn gió và bộ rễ giữ đất, mưa lớn gây sạt lở núi kinh hoàng kèm bão bụi đỏ khổng lồ nuốt chửng phố phường! Nhìn cảnh này mới thấy cây xanh quý giá cỡ nào!",
+      "hashtags": [
+        "cayxanh",
+        "moitruong",
+        "thiennhien"
+      ],
+      "platforms": [
+        "tiktok",
+        "youtube",
+        "facebook"
+      ],
+      "publishMode": "post",
+      "visibility": "public",
+      "aiGenerated": true,
+      "tiktok": {},
+      "youtube": {
+        "tags": [
+          "cây xanh biến mất",
+          "bảo vệ môi trường",
+          "bão bụi sạt lở",
+          "khoa học tự nhiên"
+        ]
+      },
+      "facebook": {
+        "reel": true,
+        "tags": [
+          "cây xanh biến mất",
+          "bảo vệ môi trường",
+          "bão bụi sạt lở",
+          "khoa học tự nhiên"
+        ]
+      }
+    },
+    {
+      "id": "wi-18",
+      "videoPath": "E:\\Tools\\ComfyColab\\outputs\\wi_18_tuyet_everest_bien_thanh_vang\\wi_18_tuyet_everest_bien_thanh_vang_dub_nosub.mp4",
+      "title": "Tập 18: Điều Gì Xảy Ra Nếu Toàn Bộ Tuyết Đỉnh Everest Thành Vàng Ròng?",
+      "description": "Tưởng giàu to nhưng vàng nặng gấp 20 lần băng tuyết khiến sườn núi Everest nứt toác tạo siêu trận lở đá vàng và làm giá vàng thế giới sụp đổ tức thì! Cái kết quá bất ngờ!",
+      "hashtags": [
+        "everest",
+        "vangrong",
+        "kienthucthuvi"
+      ],
+      "platforms": [
+        "tiktok",
+        "youtube",
+        "facebook"
+      ],
+      "publishMode": "post",
+      "visibility": "public",
+      "aiGenerated": true,
+      "tiktok": {},
+      "youtube": {
+        "tags": [
+          "tuyết everest thành vàng",
+          "đỉnh everest",
+          "giá vàng thế giới",
+          "giả thuyết bất ngờ"
+        ]
+      },
+      "facebook": {
+        "reel": true,
+        "tags": [
+          "tuyết everest thành vàng",
+          "đỉnh everest",
+          "giá vàng thế giới",
+          "giả thuyết bất ngờ"
+        ]
+      }
+    },
+    {
+      "id": "wi-19",
+      "videoPath": "E:\\Tools\\ComfyColab\\outputs\\wi_19_trai_dat_co_hai_mat_troi\\wi_19_trai_dat_co_hai_mat_troi_dub_nosub.mp4",
+      "title": "Tập 19: Điều Gì Xảy Ra Nếu Bầu Trời Trái Đất Có 2 Mặt Trời?",
+      "description": "Hai Mặt Trời chiếu sáng cùng lúc khiến ban đêm mát dịu biến mất, sông hồ cạn nứt nẻ bốc hơi mịt mù sinh ra siêu bão nhiệt và sấm sét quanh năm! Trái Đất liệu còn giữ được màu xanh?",
+      "hashtags": [
+        "haimattroi",
+        "vutru",
+        "thienvan"
+      ],
+      "platforms": [
+        "tiktok",
+        "youtube",
+        "facebook"
+      ],
+      "publishMode": "post",
+      "visibility": "public",
+      "aiGenerated": true,
+      "tiktok": {},
+      "youtube": {
+        "tags": [
+          "trái đất có 2 mặt trời",
+          "hệ sao đôi",
+          "siêu bão nhiệt",
+          "thiên văn vũ trụ"
+        ]
+      },
+      "facebook": {
+        "reel": true,
+        "tags": [
+          "trái đất có 2 mặt trời",
+          "hệ sao đôi",
+          "siêu bão nhiệt",
+          "thiên văn vũ trụ"
+        ]
+      }
+    },
+    {
+      "id": "wi-20",
+      "videoPath": "E:\\Tools\\ComfyColab\\outputs\\wi_20_dai_duong_trong_suot_toi_day\\wi_20_dai_duong_trong_suot_toi_day_dub_nosub.mp4",
+      "title": "Tập 20: Điều Gì Xảy Ra Nếu Đại Dương Bỗng Trong Suốt Tới Đáy?",
+      "description": "Nhìn xuyên xuống vực sâu hàng nghìn mét tưởng cực kỳ mãn nhãn, nhưng ánh nắng rọi thẳng tới đáy làm sinh vật vùng tối choáng váng và tảo biển bùng phát phủ xanh mặt nước! Quá thú vị!",
+      "hashtags": [
+        "daiduong",
+        "daybien",
+        "khampha"
+      ],
+      "platforms": [
+        "tiktok",
+        "youtube",
+        "facebook"
+      ],
+      "publishMode": "post",
+      "visibility": "public",
+      "aiGenerated": true,
+      "tiktok": {},
+      "youtube": {
+        "tags": [
+          "đại dương trong suốt tới đáy",
+          "bí ẩn đáy biển",
+          "sinh vật biển sâu",
+          "khám phá đại dương"
+        ]
+      },
+      "facebook": {
+        "reel": true,
+        "tags": [
+          "đại dương trong suốt tới đáy",
+          "bí ẩn đáy biển",
+          "sinh vật biển sâu",
+          "khám phá đại dương"
+        ]
+      }
+    },
+    {
+      "id": "wi-21",
+      "videoPath": "E:\\Tools\\ComfyColab\\outputs\\wi_21_khung_long_tro_lai_hien_dai\\wi_21_khung_long_tro_lai_hien_dai_dub_nosub.mp4",
+      "title": "Tập 21: Điều Gì Xảy Ra Nếu Khủng Long Trở Lại Thế Giới Hiện Đại?",
+      "description": "Khủng long bạo chúa bước ra đại lộ làm rung kính ô tô cực ngầu, nhưng sự thật khoa học là chúng sẽ nhanh chóng thấm mệt vì khí quyển hiện đại ít oxy hơn thời tiền sử! Quá bất ngờ đúng không?",
+      "hashtags": [
+        "khunglong",
+        "trex",
+        "kienthucthuvi"
+      ],
+      "platforms": [
+        "tiktok",
+        "youtube",
+        "facebook"
+      ],
+      "publishMode": "post",
+      "visibility": "public",
+      "aiGenerated": true,
+      "tiktok": {},
+      "youtube": {
+        "tags": [
+          "khủng long trở lại hiện đại",
+          "khủng long bạo chúa",
+          "thời tiền sử",
+          "khoa học sinh học"
+        ]
+      },
+      "facebook": {
+        "reel": true,
+        "tags": [
+          "khủng long trở lại hiện đại",
+          "khủng long bạo chúa",
+          "thời tiền sử",
+          "khoa học sinh học"
+        ]
+      }
+    },
+    {
+      "id": "wi-22",
+      "videoPath": "E:\\Tools\\ComfyColab\\outputs\\wi_22_kim_loai_bien_mat_10_giay\\wi_22_kim_loai_bien_mat_10_giay_dub_nosub.mp4",
+      "title": "Tập 22: Điều Gì Xảy Ra Nếu Toàn Bộ Kim Loại Biến Mất 10 Giây?",
+      "description": "Chỉ 10 giây không có kim loại: xe cộ tan biến, cầu cao ốc nứt vỡ và lõi sắt biến mất gây sụt lún kèm cực quang sáng rực giữa ban ngày! Xem hết mới thấy kim loại nâng đỡ thế giới này thế nào!",
+      "hashtags": [
+        "kimloai",
+        "cucquang",
+        "traidat"
+      ],
+      "platforms": [
+        "tiktok",
+        "youtube",
+        "facebook"
+      ],
+      "publishMode": "post",
+      "visibility": "public",
+      "aiGenerated": true,
+      "tiktok": {},
+      "youtube": {
+        "tags": [
+          "kim loại biến mất 10 giây",
+          "lõi sắt trái đất",
+          "cực quang ban ngày",
+          "giả thuyết khoa học"
+        ]
+      },
+      "facebook": {
+        "reel": true,
+        "tags": [
+          "kim loại biến mất 10 giây",
+          "lõi sắt trái đất",
+          "cực quang ban ngày",
+          "giả thuyết khoa học"
+        ]
+      }
+    },
+    {
+      "id": "wi-23",
+      "videoPath": "E:\\Tools\\ComfyColab\\outputs\\wi_23_trai_dat_nho_lai_mot_nua\\wi_23_trai_dat_nho_lai_mot_nua_dub_nosub.mp4",
+      "title": "Tập 23: Điều Gì Xảy Ra Nếu Trái Đất Nhỏ Lại Chỉ Còn Một Nửa?",
+      "description": "Trái Đất nhỏ đi một nửa làm trọng lực yếu đến mức không giữ nổi khí quyển, bầu trời tối sẫm và nước biển bốc hơi lạnh dần biến hành tinh xanh thành một Sao Hỏa thứ hai!",
+      "hashtags": [
+        "traidatnholai",
+        "saohoa",
+        "vutru"
+      ],
+      "platforms": [
+        "tiktok",
+        "youtube",
+        "facebook"
+      ],
+      "publishMode": "post",
+      "visibility": "public",
+      "aiGenerated": true,
+      "tiktok": {},
+      "youtube": {
+        "tags": [
+          "trái đất nhỏ lại một nửa",
+          "trọng lực yếu",
+          "giống sao hỏa",
+          "thiên văn học"
+        ]
+      },
+      "facebook": {
+        "reel": true,
+        "tags": [
+          "trái đất nhỏ lại một nửa",
+          "trọng lực yếu",
+          "giống sao hỏa",
+          "thiên văn học"
+        ]
+      }
+    },
+    {
+      "id": "wi-24",
+      "videoPath": "E:\\Tools\\ComfyColab\\outputs\\wi_24_nhin_thay_song_wifi_bang_mat_thuong\\wi_24_nhin_thay_song_wifi_bang_mat_thuong_dub_nosub.mp4",
+      "title": "Tập 24: Điều Gì Xảy Ra Nếu Nhìn Thấy Sóng Wi-Fi Bằng Mắt Thường?",
+      "description": "Bước ra ngã tư trung tâm, hàng triệu luồng sóng Wi-Fi đan dày đặc thành cơn bão ánh sáng chói lòa che khuất cả con đường! Bạn có muốn đôi mắt sở hữu siêu năng lực này không?",
+      "hashtags": [
+        "songwifi",
+        "congnghe",
+        "khampha"
+      ],
+      "platforms": [
+        "tiktok",
+        "youtube",
+        "facebook"
+      ],
+      "publishMode": "post",
+      "visibility": "public",
+      "aiGenerated": true,
+      "tiktok": {},
+      "youtube": {
+        "tags": [
+          "nhìn thấy sóng wifi",
+          "sóng điện từ",
+          "khoa học công nghệ",
+          "giả thuyết siêu thực"
+        ]
+      },
+      "facebook": {
+        "reel": true,
+        "tags": [
+          "nhìn thấy sóng wifi",
+          "sóng điện từ",
+          "khoa học công nghệ",
+          "giả thuyết siêu thực"
+        ]
+      }
+    },
+    {
+      "id": "wi-25",
+      "videoPath": "E:\\Tools\\ComfyColab\\outputs\\wi_25_tat_ca_dam_may_roi_xuong_dat\\wi_25_tat_ca_dam_may_roi_xuong_dat_dub_nosub.mp4",
+      "title": "Tập 25: Điều Gì Xảy Ra Nếu Tất Cả Đám Mây Đột Ngột Rơi Xuống Đất?",
+      "description": "Đừng tưởng mây nhẹ như bông — mỗi đám mây nặng hàng trăm tấn! Nếu tất cả đồng loạt rơi xuống sẽ hóa thành bức tường thác nước khổng lồ cuốn xiết qua phố phường!",
+      "hashtags": [
+        "dammay",
+        "thoitiet",
+        "kienthucthuvi"
+      ],
+      "platforms": [
+        "tiktok",
+        "youtube",
+        "facebook"
+      ],
+      "publishMode": "post",
+      "visibility": "public",
+      "aiGenerated": true,
+      "tiktok": {},
+      "youtube": {
+        "tags": [
+          "đám mây rơi xuống đất",
+          "mây nặng bao nhiêu",
+          "hiện tượng thời tiết",
+          "khoa học bất ngờ"
+        ]
+      },
+      "facebook": {
+        "reel": true,
+        "tags": [
+          "đám mây rơi xuống đất",
+          "mây nặng bao nhiêu",
+          "hiện tượng thời tiết",
+          "khoa học bất ngờ"
+        ]
+      }
+    },
+    {
+      "id": "wi-26",
+      "videoPath": "E:\\Tools\\ComfyColab\\outputs\\wi_26_nam_cuc_hoa_rung_nhiet_doi\\wi_26_nam_cuc_hoa_rung_nhiet_doi_dub_nosub.mp4",
+      "title": "Tập 26: Điều Gì Xảy Ra Nếu Nam Cực Biến Thành Rừng Nhiệt Đới?",
+      "description": "Lục địa băng lạnh nhất hành tinh hóa rừng xanh mướt nghe thật mơ ước, nhưng toàn bộ băng Nam Cực tan hết sẽ làm nước biển dâng gần 60 mét nhấn chìm hàng loạt cao ốc ven biển! Bạn muốn xem tập tiếp theo về giả thuyết nào?",
+      "hashtags": [
+        "namcuc",
+        "rungnhietdoi",
+        "traidat"
+      ],
+      "platforms": [
+        "tiktok",
+        "youtube",
+        "facebook"
+      ],
+      "publishMode": "post",
+      "visibility": "public",
+      "aiGenerated": true,
+      "tiktok": {},
+      "youtube": {
+        "tags": [
+          "nam cực hóa rừng nhiệt đới",
+          "băng nam cực tan chảy",
+          "nước biển dâng 60m",
+          "giả thuyết khoa học"
+        ]
+      },
+      "facebook": {
+        "reel": true,
+        "tags": [
+          "nam cực hóa rừng nhiệt đới",
+          "băng nam cực tan chảy",
+          "nước biển dâng 60m",
+          "giả thuyết khoa học"
+        ]
+      }
+    }
+  ]
+}
