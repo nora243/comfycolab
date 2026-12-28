@@ -1,11 +1,25 @@
 {
   "version": 1,
   "records": {
-    "kttt_01_bay_thiet_ke_sieu_thi": {
-      "tiktok": true,
+    "htvc_01_vali_that_lac_90_ngay": {
+      "tiktok": false,
       "youtube": true,
-      "facebook": true,
-      "updated_at": "2026-12-18 14:14",
+      "facebook": false,
+      "updated_at": "2026-12-27 14:24",
+      "note": ""
+    },
+    "htvc_04_nuoc_thai_thanh_pho_thanh_nuoc_sach": {
+      "tiktok": false,
+      "youtube": true,
+      "facebook": false,
+      "updated_at": "2026-12-26 12:34",
+      "note": ""
+    },
+    "kttt_01_bay_thiet_ke_sieu_thi": {
+      "tiktok": false,
+      "youtube": true,
+      "facebook": false,
+      "updated_at": "2026-12-26 10:44",
       "note": ""
     },
     "nghe_01_bao_ve_kho_vat_the_cam": {
@@ -225,6 +239,34 @@
       "updated_at": "2026-12-24 21:45",
       "note": ""
     },
+    "nghe_35_van_hanh_may_phun_tuyet_pho_di_bo": {
+      "tiktok": false,
+      "youtube": false,
+      "facebook": true,
+      "updated_at": "2026-12-25 11:45",
+      "note": ""
+    },
+    "nghe_40_bao_ve_bao_tang_bup_be_co_ca_dem": {
+      "tiktok": false,
+      "youtube": false,
+      "facebook": true,
+      "updated_at": "2026-12-26 12:40",
+      "note": ""
+    },
+    "nghe_41_don_phong_tang_13_khach_san_co": {
+      "tiktok": false,
+      "youtube": false,
+      "facebook": true,
+      "updated_at": "2026-12-25 19:14",
+      "note": ""
+    },
+    "nghe_42_truc_may_chieu_rap_phim_bo_hoang_00h": {
+      "tiktok": false,
+      "youtube": false,
+      "facebook": true,
+      "updated_at": "2026-12-26 12:40",
+      "note": ""
+    },
     "nghe_43_lai_do_dem_ben_song_suong_mu_02h": {
       "tiktok": false,
       "youtube": false,
@@ -232,186 +274,655 @@
       "updated_at": "2026-12-21 20:51",
       "note": ""
     },
-    "wi_01_mat_trong_luc_5_giay": {
+    "nghe_44_truc_tong_dai_dien_thoai_co_03h": {
       "tiktok": false,
       "youtube": false,
       "facebook": true,
-      "updated_at": "2026-12-24 21:46",
+      "updated_at": "2026-12-27 12:54",
+      "note": ""
+    },
+    "nghe_45_truc_tram_thu_phi_bo_hoang_rung_suong": {
+      "tiktok": false,
+      "youtube": false,
+      "facebook": true,
+      "updated_at": "2026-12-27 21:45",
+      "note": ""
+    },
+    "nghe_46_thu_ngan_cua_hang_tien_loi_dinh_deo_02h": {
+      "tiktok": false,
+      "youtube": false,
+      "facebook": true,
+      "updated_at": "2026-12-27 21:45",
+      "note": ""
+    },
+    "nghe_47_gac_chan_tau_hoa_bo_hoang_1980": {
+      "tiktok": false,
+      "youtube": false,
+      "facebook": true,
+      "updated_at": "2026-12-27 21:45",
+      "note": ""
+    },
+    "nghe_48_thay_bo_phat_cot_thoi_tiet_cuc_quang_6000m": {
+      "tiktok": false,
+      "youtube": false,
+      "facebook": true,
+      "updated_at": "2026-12-27 21:45",
+      "note": ""
+    },
+    "nghe_49_bao_ve_ham_gui_xe_tang_am_7": {
+      "tiktok": false,
+      "youtube": false,
+      "facebook": true,
+      "updated_at": "2026-12-27 21:45",
+      "note": ""
+    },
+    "nghe_50_truc_dem_tiem_giat_ui_tu_dong_03h": {
+      "tiktok": false,
+      "youtube": false,
+      "facebook": true,
+      "updated_at": "2026-12-27 21:45",
+      "note": ""
+    },
+    "nghe_51_truc_drive_thru_ca_phe_quoc_lo_bo_hoang": {
+      "tiktok": false,
+      "youtube": false,
+      "facebook": true,
+      "updated_at": "2026-12-27 21:45",
+      "note": ""
+    },
+    "nghe_52_truc_tram_bom_cong_ngam_tang_am_9": {
+      "tiktok": false,
+      "youtube": false,
+      "facebook": true,
+      "updated_at": "2026-12-27 21:45",
+      "note": ""
+    },
+    "nghe_53_sua_tua_bin_dien_gio_250m_bao_bien": {
+      "tiktok": false,
+      "youtube": false,
+      "facebook": true,
+      "updated_at": "2026-12-27 21:45",
+      "note": ""
+    },
+    "nghe_54_truc_tram_cap_treo_nui_suong_00h": {
+      "tiktok": false,
+      "youtube": false,
+      "facebook": true,
+      "updated_at": "2026-12-27 21:45",
+      "note": ""
+    },
+    "nghe_57_truc_tram_can_xe_tai_deo_suong_01h": {
+      "tiktok": false,
+      "youtube": false,
+      "facebook": true,
+      "updated_at": "2026-12-27 21:45",
+      "note": ""
+    },
+    "nghe_58_sua_cua_xa_lu_dap_thuy_dien_300m_sieu_bao": {
+      "tiktok": false,
+      "youtube": false,
+      "facebook": true,
+      "updated_at": "2026-12-27 21:45",
+      "note": ""
+    },
+    "nghe_59_gac_thap_go_canh_rung_80m_ca_dem": {
+      "tiktok": false,
+      "youtube": false,
+      "facebook": true,
+      "updated_at": "2026-12-27 21:45",
+      "note": ""
+    },
+    "nq_01_phong_tro_900k_sai_gon": {
+      "tiktok": false,
+      "youtube": false,
+      "facebook": true,
+      "updated_at": "2026-12-27 12:51",
+      "note": ""
+    },
+    "nq_02_thang_may_chung_cu_2h_sang": {
+      "tiktok": false,
+      "youtube": false,
+      "facebook": true,
+      "updated_at": "2026-12-27 12:51",
+      "note": ""
+    },
+    "nq_03_khach_san_tang_13_nua_dem": {
+      "tiktok": false,
+      "youtube": false,
+      "facebook": true,
+      "updated_at": "2026-12-27 12:51",
+      "note": ""
+    },
+    "nq_04_ngu_nha_ho_hang_vung_nui": {
+      "tiktok": false,
+      "youtube": false,
+      "facebook": true,
+      "updated_at": "2026-12-27 12:51",
+      "note": ""
+    },
+    "nq_05_cho_dem_khong_co_tren_ban_do": {
+      "tiktok": false,
+      "youtube": false,
+      "facebook": true,
+      "updated_at": "2026-12-27 12:51",
+      "note": ""
+    },
+    "nq_06_chay_xe_qua_deo_suong_mu_1h_sang": {
+      "tiktok": false,
+      "youtube": false,
+      "facebook": true,
+      "updated_at": "2026-12-27 12:51",
+      "note": ""
+    },
+    "nq_07_trong_biet_thu_co_cuoi_hem": {
+      "tiktok": false,
+      "youtube": false,
+      "facebook": true,
+      "updated_at": "2026-12-27 12:51",
+      "note": ""
+    },
+    "nq_08_tang_ca_van_phong_sau_11h": {
+      "tiktok": false,
+      "youtube": false,
+      "facebook": true,
+      "updated_at": "2026-12-27 12:51",
+      "note": ""
+    },
+    "nq_09_tau_hoa_giuong_nam_cuoi_cung": {
+      "tiktok": false,
+      "youtube": false,
+      "facebook": true,
+      "updated_at": "2026-12-27 12:51",
+      "note": ""
+    },
+    "nq_10_tang_ham_b3_sieu_thi_dong_cua": {
+      "tiktok": false,
+      "youtube": false,
+      "facebook": true,
+      "updated_at": "2026-12-27 12:51",
+      "note": ""
+    },
+    "nq_11_cam_trai_ho_nuoc_rung_thong": {
+      "tiktok": false,
+      "youtube": false,
+      "facebook": true,
+      "updated_at": "2026-12-27 12:51",
+      "note": ""
+    },
+    "nq_12_ho_boi_san_thuong_sau_10h": {
+      "tiktok": false,
+      "youtube": false,
+      "facebook": true,
+      "updated_at": "2026-12-27 12:51",
+      "note": ""
+    },
+    "nq_13_ky_tuc_xa_cu_nghi_le": {
+      "tiktok": false,
+      "youtube": false,
+      "facebook": true,
+      "updated_at": "2026-12-27 12:51",
+      "note": ""
+    },
+    "nq_14_tiem_giat_la_24h_hem_vang": {
+      "tiktok": false,
+      "youtube": false,
+      "facebook": true,
+      "updated_at": "2026-12-27 12:51",
+      "note": ""
+    },
+    "nq_15_chuyen_pha_cuoi_nua_dem": {
+      "tiktok": false,
+      "youtube": false,
+      "facebook": true,
+      "updated_at": "2026-12-27 12:51",
+      "note": ""
+    },
+    "nq_16_tram_dung_chan_cao_toc_3h_sang": {
+      "tiktok": false,
+      "youtube": false,
+      "facebook": true,
+      "updated_at": "2026-12-27 12:51",
+      "note": ""
+    },
+    "nq_17_phong_gym_24h_1h_sang": {
+      "tiktok": false,
+      "youtube": false,
+      "facebook": true,
+      "updated_at": "2026-12-27 12:51",
+      "note": ""
+    },
+    "nq_18_tang_ap_mai_nha_co": {
+      "tiktok": false,
+      "youtube": false,
+      "facebook": true,
+      "updated_at": "2026-12-27 12:51",
+      "note": ""
+    },
+    "nq_19_ho_cau_ca_dem_vung_ven": {
+      "tiktok": false,
+      "youtube": false,
+      "facebook": true,
+      "updated_at": "2026-12-27 12:51",
+      "note": ""
+    },
+    "nq_20_quan_cafe_san_vuon_11h_mua": {
+      "tiktok": false,
+      "youtube": false,
+      "facebook": true,
+      "updated_at": "2026-12-27 12:51",
+      "note": ""
+    },
+    "nq_21_cau_di_bo_bac_ngang_nua_dem": {
+      "tiktok": false,
+      "youtube": false,
+      "facebook": true,
+      "updated_at": "2026-12-27 12:51",
+      "note": ""
+    },
+    "nq_22_phong_kham_rang_cu_toi_muon": {
+      "tiktok": false,
+      "youtube": false,
+      "facebook": true,
+      "updated_at": "2026-12-27 12:51",
+      "note": ""
+    },
+    "nq_23_thang_bo_thoat_hiem_mat_dien": {
+      "tiktok": false,
+      "youtube": false,
+      "facebook": true,
+      "updated_at": "2026-12-27 12:51",
+      "note": ""
+    },
+    "nq_24_rap_chieu_phim_suat_0h_mot_minh": {
+      "tiktok": false,
+      "youtube": false,
+      "facebook": true,
+      "updated_at": "2026-12-27 12:51",
+      "note": ""
+    },
+    "nq_25_nha_thuyen_giua_vinh_suong_mu": {
+      "tiktok": false,
+      "youtube": false,
+      "facebook": true,
+      "updated_at": "2026-12-27 12:51",
+      "note": ""
+    },
+    "nq_26_cua_hang_tien_loi_khu_cong_nghiep": {
+      "tiktok": false,
+      "youtube": false,
+      "facebook": true,
+      "updated_at": "2026-12-27 12:51",
+      "note": ""
+    },
+    "nt_01_meo_muop_chu_ve_muon": {
+      "tiktok": false,
+      "youtube": false,
+      "facebook": true,
+      "updated_at": "2026-12-27 20:34",
+      "note": ""
+    },
+    "nt_02_xe_wave_ca_tang_cho_ba": {
+      "tiktok": false,
+      "youtube": false,
+      "facebook": true,
+      "updated_at": "2026-12-27 20:34",
+      "note": ""
+    },
+    "nt_03_noi_com_dien_cuoi_thang": {
+      "tiktok": false,
+      "youtube": false,
+      "facebook": true,
+      "updated_at": "2026-12-27 20:34",
+      "note": ""
+    },
+    "nt_04_cho_co_canh_san_cho_chu": {
+      "tiktok": false,
+      "youtube": false,
+      "facebook": true,
+      "updated_at": "2026-12-27 20:34",
+      "note": ""
+    },
+    "nt_05_quat_dien_cu_thang_sau": {
+      "tiktok": false,
+      "youtube": false,
+      "facebook": true,
+      "updated_at": "2026-12-27 20:34",
+      "note": ""
+    },
+    "nt_06_doi_dep_to_ong_mua_mua": {
+      "tiktok": false,
+      "youtube": false,
+      "facebook": true,
+      "updated_at": "2026-12-27 20:34",
+      "note": ""
+    },
+    "nt_07_gian_canh_phong_tro_sinh_vien": {
+      "tiktok": false,
+      "youtube": false,
+      "facebook": true,
+      "updated_at": "2026-12-27 20:34",
+      "note": ""
+    },
+    "nt_08_dien_thoai_con_1_phan_tram_pin": {
+      "tiktok": false,
+      "youtube": false,
+      "facebook": true,
+      "updated_at": "2026-12-27 20:34",
+      "note": ""
+    },
+    "nt_09_balo_cu_nhoi_nhet_di_lam": {
+      "tiktok": false,
+      "youtube": false,
+      "facebook": true,
+      "updated_at": "2026-12-27 20:34",
+      "note": ""
+    },
+    "nt_10_ca_vang_nhin_chu_chay_deadline": {
+      "tiktok": false,
+      "youtube": false,
+      "facebook": true,
+      "updated_at": "2026-12-27 20:34",
+      "note": ""
+    },
+    "nt_11_dong_ho_bao_thuc_7_khung_gio": {
+      "tiktok": false,
+      "youtube": false,
+      "facebook": true,
+      "updated_at": "2026-12-27 20:34",
+      "note": ""
+    },
+    "nt_12_ghe_nhua_do_tra_da_via_he": {
+      "tiktok": false,
+      "youtube": false,
+      "facebook": true,
+      "updated_at": "2026-12-27 20:34",
+      "note": ""
+    },
+    "nt_13_meo_trang_nam_de_ban_phim": {
+      "tiktok": false,
+      "youtube": false,
+      "facebook": true,
+      "updated_at": "2026-12-27 20:34",
+      "note": ""
+    },
+    "nt_14_mu_bao_hiem_moc_ngoai_xe": {
+      "tiktok": false,
+      "youtube": false,
+      "facebook": true,
+      "updated_at": "2026-12-27 20:34",
+      "note": ""
+    },
+    "nt_15_chao_chong_dinh_troc_het": {
+      "tiktok": false,
+      "youtube": false,
+      "facebook": true,
+      "updated_at": "2026-12-27 20:34",
+      "note": ""
+    },
+    "nt_16_chau_sen_da_ban_lam_viec": {
+      "tiktok": false,
+      "youtube": false,
+      "facebook": true,
+      "updated_at": "2026-12-27 20:34",
+      "note": ""
+    },
+    "nt_17_corgi_chan_ngan_nhay_sofa": {
+      "tiktok": false,
+      "youtube": false,
+      "facebook": true,
+      "updated_at": "2026-12-27 20:34",
+      "note": ""
+    },
+    "nt_18_tai_nghe_co_day_roi_tui_quan": {
+      "tiktok": false,
+      "youtube": false,
+      "facebook": true,
+      "updated_at": "2026-12-27 20:34",
+      "note": ""
+    },
+    "nt_19_may_giat_nhoi_chan_bong_day": {
+      "tiktok": false,
+      "youtube": false,
+      "facebook": true,
+      "updated_at": "2026-12-27 20:34",
+      "note": ""
+    },
+    "nt_20_giay_trang_moi_giat_gap_vung_bun": {
+      "tiktok": false,
+      "youtube": false,
+      "facebook": true,
+      "updated_at": "2026-12-27 20:34",
+      "note": ""
+    },
+    "nt_21_o_khoa_cua_van_nham_chia": {
+      "tiktok": false,
+      "youtube": false,
+      "facebook": true,
+      "updated_at": "2026-12-27 20:34",
+      "note": ""
+    },
+    "nt_22_goi_om_bi_kep_chat_suot_dem": {
+      "tiktok": false,
+      "youtube": false,
+      "facebook": true,
+      "updated_at": "2026-12-27 20:34",
+      "note": ""
+    },
+    "nt_23_ban_chai_xoe_long_chua_thay": {
+      "tiktok": false,
+      "youtube": false,
+      "facebook": true,
+      "updated_at": "2026-12-27 20:34",
+      "note": ""
+    },
+    "nt_24_binh_giu_nhiet_con_nguyen_da": {
+      "tiktok": false,
+      "youtube": false,
+      "facebook": true,
+      "updated_at": "2026-12-27 20:34",
+      "note": ""
+    },
+    "nt_25_rua_canh_bo_an_mieng_rau_cai": {
+      "tiktok": false,
+      "youtube": false,
+      "facebook": true,
+      "updated_at": "2026-12-27 20:34",
+      "note": ""
+    },
+    "nt_26_to_tien_le_quen_trong_tui_ao_khoac": {
+      "tiktok": false,
+      "youtube": false,
+      "facebook": true,
+      "updated_at": "2026-12-27 20:34",
+      "note": ""
+    },
+    "ttl_01_doi_dep_to_ong_truoc_hien": {
+      "tiktok": false,
+      "youtube": false,
+      "facebook": true,
+      "updated_at": "2026-12-28 07:44",
+      "note": ""
+    },
+    "wi_01_mat_trong_luc_5_giay": {
+      "tiktok": true,
+      "youtube": true,
+      "facebook": true,
+      "updated_at": "2026-12-26 10:46",
       "note": ""
     },
     "wi_02_nuoc_bien_boc_hoi_1_phut": {
-      "tiktok": false,
-      "youtube": false,
+      "tiktok": true,
+      "youtube": true,
       "facebook": true,
-      "updated_at": "2026-12-24 21:46",
+      "updated_at": "2026-12-26 10:46",
       "note": ""
     },
     "wi_03_mat_troi_tat_24_gio": {
-      "tiktok": false,
-      "youtube": false,
+      "tiktok": true,
+      "youtube": true,
       "facebook": true,
-      "updated_at": "2026-12-24 21:46",
+      "updated_at": "2026-12-26 10:46",
       "note": ""
     },
     "wi_04_loai_nguoi_bien_mat": {
-      "tiktok": false,
-      "youtube": false,
+      "tiktok": true,
+      "youtube": true,
       "facebook": true,
-      "updated_at": "2026-12-24 21:46",
+      "updated_at": "2026-12-26 10:46",
       "note": ""
     },
     "wi_05_mat_trang_bien_mat": {
-      "tiktok": false,
-      "youtube": false,
+      "tiktok": true,
+      "youtube": true,
       "facebook": true,
-      "updated_at": "2026-12-24 21:46",
+      "updated_at": "2026-12-26 10:46",
       "note": ""
     },
     "wi_06_oxy_tang_gap_doi": {
-      "tiktok": false,
-      "youtube": false,
+      "tiktok": true,
+      "youtube": true,
       "facebook": true,
-      "updated_at": "2026-12-24 21:46",
+      "updated_at": "2026-12-26 10:46",
       "note": ""
     },
     "wi_07_trai_dat_ngung_quay_1_giay": {
-      "tiktok": false,
-      "youtube": false,
+      "tiktok": true,
+      "youtube": true,
       "facebook": true,
-      "updated_at": "2026-12-24 21:46",
+      "updated_at": "2026-12-26 10:46",
       "note": ""
     },
     "wi_08_bang_hai_cuc_tan_1_dem": {
-      "tiktok": false,
-      "youtube": false,
+      "tiktok": true,
+      "youtube": true,
       "facebook": true,
-      "updated_at": "2026-12-24 21:46",
+      "updated_at": "2026-12-26 10:46",
       "note": ""
     },
     "wi_09_nhay_xuyen_tam_trai_dat": {
-      "tiktok": false,
-      "youtube": false,
+      "tiktok": true,
+      "youtube": true,
       "facebook": true,
-      "updated_at": "2026-12-24 21:46",
+      "updated_at": "2026-12-26 10:46",
       "note": ""
     },
     "wi_10_sahara_hoa_rung_nhiet_doi": {
-      "tiktok": false,
-      "youtube": false,
+      "tiktok": true,
+      "youtube": true,
       "facebook": true,
-      "updated_at": "2026-12-24 21:46",
+      "updated_at": "2026-12-26 10:46",
       "note": ""
     },
     "wi_11_trai_dat_co_vanh_dai_sao_tho": {
-      "tiktok": false,
-      "youtube": false,
+      "tiktok": true,
+      "youtube": true,
       "facebook": true,
-      "updated_at": "2026-12-24 21:46",
+      "updated_at": "2026-12-26 10:46",
       "note": ""
     },
     "wi_12_mat_internet_toan_cau_7_ngay": {
-      "tiktok": false,
-      "youtube": false,
+      "tiktok": true,
+      "youtube": true,
       "facebook": true,
-      "updated_at": "2026-12-24 21:46",
+      "updated_at": "2026-12-26 10:46",
       "note": ""
     },
     "wi_13_trai_dat_to_gap_doi": {
-      "tiktok": false,
-      "youtube": false,
+      "tiktok": true,
+      "youtube": true,
       "facebook": true,
-      "updated_at": "2026-12-24 21:46",
+      "updated_at": "2026-12-26 10:46",
       "note": ""
     },
     "wi_14_nui_lua_phun_trao_cung_luc": {
-      "tiktok": false,
-      "youtube": false,
+      "tiktok": true,
+      "youtube": true,
       "facebook": true,
-      "updated_at": "2026-12-24 21:46",
+      "updated_at": "2026-12-26 10:46",
       "note": ""
     },
     "wi_15_nuoc_bien_bien_thanh_nuoc_ngot": {
-      "tiktok": false,
-      "youtube": false,
+      "tiktok": true,
+      "youtube": true,
       "facebook": true,
-      "updated_at": "2026-12-24 21:46",
+      "updated_at": "2026-12-26 10:46",
       "note": ""
     },
     "wi_16_thoi_gian_cham_lai_100_lan": {
-      "tiktok": false,
-      "youtube": false,
+      "tiktok": true,
+      "youtube": true,
       "facebook": true,
-      "updated_at": "2026-12-24 21:46",
+      "updated_at": "2026-12-26 10:46",
       "note": ""
     },
     "wi_17_cay_xanh_bien_mat_1_ngay": {
-      "tiktok": false,
-      "youtube": false,
+      "tiktok": true,
+      "youtube": true,
       "facebook": true,
-      "updated_at": "2026-12-24 21:46",
+      "updated_at": "2026-12-26 10:46",
       "note": ""
     },
     "wi_18_tuyet_everest_bien_thanh_vang": {
-      "tiktok": false,
-      "youtube": false,
+      "tiktok": true,
+      "youtube": true,
       "facebook": true,
-      "updated_at": "2026-12-24 21:46",
+      "updated_at": "2026-12-26 10:46",
       "note": ""
     },
     "wi_19_trai_dat_co_hai_mat_troi": {
-      "tiktok": false,
-      "youtube": false,
+      "tiktok": true,
+      "youtube": true,
       "facebook": true,
-      "updated_at": "2026-12-24 21:46",
+      "updated_at": "2026-12-26 10:46",
       "note": ""
     },
     "wi_20_dai_duong_trong_suot_toi_day": {
-      "tiktok": false,
-      "youtube": false,
+      "tiktok": true,
+      "youtube": true,
       "facebook": true,
-      "updated_at": "2026-12-24 21:46",
+      "updated_at": "2026-12-26 10:46",
       "note": ""
     },
     "wi_21_khung_long_tro_lai_hien_dai": {
-      "tiktok": false,
-      "youtube": false,
+      "tiktok": true,
+      "youtube": true,
       "facebook": true,
-      "updated_at": "2026-12-24 21:46",
+      "updated_at": "2026-12-26 10:46",
       "note": ""
     },
     "wi_22_kim_loai_bien_mat_10_giay": {
-      "tiktok": false,
-      "youtube": false,
+      "tiktok": true,
+      "youtube": true,
       "facebook": true,
-      "updated_at": "2026-12-24 21:46",
+      "updated_at": "2026-12-26 10:46",
       "note": ""
     },
     "wi_23_trai_dat_nho_lai_mot_nua": {
-      "tiktok": false,
-      "youtube": false,
+      "tiktok": true,
+      "youtube": true,
       "facebook": true,
-      "updated_at": "2026-12-24 21:46",
+      "updated_at": "2026-12-26 10:46",
       "note": ""
     },
     "wi_24_nhin_thay_song_wifi_bang_mat_thuong": {
-      "tiktok": false,
-      "youtube": false,
+      "tiktok": true,
+      "youtube": true,
       "facebook": true,
-      "updated_at": "2026-12-24 21:46",
+      "updated_at": "2026-12-26 10:46",
       "note": ""
     },
     "wi_25_tat_ca_dam_may_roi_xuong_dat": {
-      "tiktok": false,
-      "youtube": false,
+      "tiktok": true,
+      "youtube": true,
       "facebook": true,
-      "updated_at": "2026-12-24 21:46",
+      "updated_at": "2026-12-26 10:46",
       "note": ""
     },
     "wi_26_nam_cuc_hoa_rung_nhiet_doi": {
-      "tiktok": false,
-      "youtube": false,
+      "tiktok": true,
+      "youtube": true,
       "facebook": true,
-      "updated_at": "2026-12-24 21:46",
+      "updated_at": "2026-12-26 10:46",
       "note": ""
     }
   }

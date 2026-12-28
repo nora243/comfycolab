@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import dataclasses
 import gc
+import json
 import pathlib
 import random
 import re
@@ -18,6 +19,7 @@ from typing import Any, Callable
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont, ImageOps
 
+from .schema import load_script
 from .tts_dubbing import TtsDubConfig, synthesize_srt_voice_track
 
 try:
@@ -135,6 +137,7 @@ class SubtitleEntry:
     end_sec: float
     text: str
     shot_id: str = ""
+    text_en: str = ""
 
 
 @dataclasses.dataclass
@@ -148,6 +151,201 @@ class ClipSpec:
     nominal_duration: float = 0.0
     include: bool = True
     header_text: str = ""
+
+
+@dataclasses.dataclass
+class PostProcessBatchItem:
+    """One script JSON queued in Tab 5 for batch post-processing & video merging."""
+
+    path: pathlib.Path
+    project_id: str
+    project_title: str
+    data: dict[str, Any] | None = None
+    total_shots: int = 0
+    ready_shots: int = 0
+    missing_shot_ids: list[str] = dataclasses.field(default_factory=list)
+    include: bool = True
+    status: str = "ready"  # ready | partial | missing | pending | running | done | error | skipped | cancelled
+    status_detail: str = ""
+    output_path: pathlib.Path | None = None
+    error: str = ""
+
+
+def _load_project_state_dict(
+    outputs_dir: pathlib.Path, project_id: str
+) -> dict[str, dict[str, Any]]:
+    """Safely load `outputs/<project_id>/state.json`, returning `{}` if absent or invalid."""
+    if not project_id:
+        return {}
+    state_path = pathlib.Path(outputs_dir) / project_id / "state.json"
+    if not state_path.is_file():
+        return {}
+    try:
+        raw = json.loads(state_path.read_text(encoding="utf-8"))
+        if isinstance(raw, dict):
+            return raw
+    except Exception:
+        pass
+    return {}
+
+
+def _resolve_shot_video_path(
+    outputs_dir: pathlib.Path,
+    project_id: str,
+    shot_id: str,
+    state_map: dict[str, dict[str, Any]],
+) -> pathlib.Path:
+    """Resolve existing shot MP4 via `state.json` or canonical `<outputs>/<project_id>/<shot_id>.mp4`."""
+    st = state_map.get(shot_id) if isinstance(state_map, dict) else None
+    out_f = str((st or {}).get("output_file") or "").strip()
+    if out_f:
+        cand = pathlib.Path(out_f)
+        if cand.is_file():
+            return cand
+    fallback = pathlib.Path(outputs_dir) / project_id / f"{shot_id}.mp4"
+    if fallback.is_file():
+        return fallback
+    return pathlib.Path(out_f) if out_f else fallback
+
+
+def build_script_post_clips(
+    data: dict[str, Any],
+    outputs_dir: pathlib.Path,
+    project_id: str | None = None,
+) -> tuple[list[ClipSpec], list[str]]:
+    """Build ready `ClipSpec` list and list of missing shot IDs for a loaded script."""
+    proj = data.get("project") or {}
+    pid = str(project_id or proj.get("id") or "").strip()
+    choice_hook = str(proj.get("choice_hook") or "").strip()
+    state_map = _load_project_state_dict(outputs_dir, pid)
+    ready_clips: list[ClipSpec] = []
+    missing_ids: list[str] = []
+    for sh in data.get("shots") or []:
+        sid = str(sh.get("id") or "").strip()
+        if not sid:
+            continue
+        vp = _resolve_shot_video_path(outputs_dir, pid, sid, state_map)
+        if vp.is_file():
+            try:
+                nom_dur = float(sh.get("duration", 0) or 0.0)
+            except (TypeError, ValueError):
+                nom_dur = 0.0
+            ready_clips.append(
+                ClipSpec(
+                    clip_id=sid,
+                    title=str(sh.get("title") or sid),
+                    video_path=vp,
+                    subs=list(sh.get("subs") or []),
+                    nominal_duration=nom_dur,
+                    include=True,
+                    header_text=choice_hook,
+                )
+            )
+        else:
+            missing_ids.append(sid)
+    return ready_clips, missing_ids
+
+
+def inspect_post_batch_item(
+    script_path: pathlib.Path,
+    outputs_dir: pathlib.Path,
+    *,
+    include: bool = True,
+) -> PostProcessBatchItem:
+    """Inspect a script JSON file and its rendered shot videos without decoding media."""
+    p = pathlib.Path(script_path)
+    try:
+        data = load_script(p)
+    except Exception as exc:
+        return PostProcessBatchItem(
+            path=p,
+            project_id=p.stem,
+            project_title=p.stem,
+            data=None,
+            total_shots=0,
+            ready_shots=0,
+            missing_shot_ids=[],
+            include=include,
+            status="error",
+            status_detail=f"Lỗi JSON: {exc}",
+            error=str(exc),
+        )
+
+    proj = data.get("project") or {}
+    pid = str(proj.get("id") or p.stem).strip() or p.stem
+    title = str(proj.get("title") or pid).strip() or pid
+    total_shots = len(data.get("shots") or [])
+    ready_clips, missing_ids = build_script_post_clips(data, outputs_dir, pid)
+    ready_count = len(ready_clips)
+
+    if total_shots == 0 or ready_count == 0:
+        status = "missing"
+        status_detail = "Chưa có video cảnh nào"
+    elif missing_ids:
+        status = "partial"
+        status_detail = f"Thiếu {len(missing_ids)} cảnh ({ready_count}/{total_shots})"
+    else:
+        status = "ready"
+        status_detail = f"✓ Sẵn sàng ({ready_count}/{total_shots} cảnh)"
+
+    return PostProcessBatchItem(
+        path=p,
+        project_id=pid,
+        project_title=title,
+        data=data,
+        total_shots=total_shots,
+        ready_shots=ready_count,
+        missing_shot_ids=missing_ids,
+        include=include,
+        status=status,
+        status_detail=status_detail,
+    )
+
+
+def compute_post_output_path(
+    outputs_dir: pathlib.Path,
+    project_id: str,
+    *,
+    burn_subtitles: bool,
+    show_item_title: bool,
+    tts_enabled: bool,
+) -> pathlib.Path:
+    """Compute canonical merged output MP4 path matching Tab 6 and Tab 7 conventions."""
+    if burn_subtitles or show_item_title:
+        suffix = "_vietsub_full.mp4"
+    elif tts_enabled:
+        suffix = "_dub_nosub.mp4"
+    else:
+        suffix = "_merged.mp4"
+    return pathlib.Path(outputs_dir) / project_id / f"{project_id}{suffix}"
+
+
+def resolve_post_script_audio_title_options(
+    data: dict[str, Any],
+    *,
+    ui_show_item_title: bool,
+    ui_fade_out_sec: float,
+) -> tuple[bool, float, float]:
+    """Resolve effective `(show_item_title, fade_out_sec, fade_in_sec)` for one script."""
+    proj_meta = data.get("project") or {}
+    eff_show_title = bool(ui_show_item_title or proj_meta.get("show_item_title", False))
+    try:
+        ui_fo = max(0.0, float(ui_fade_out_sec or 0.0))
+    except (TypeError, ValueError):
+        ui_fo = 0.0
+    if ui_fo > 0.0:
+        eff_fade_out = ui_fo
+    else:
+        try:
+            eff_fade_out = max(0.0, float(proj_meta.get("audio_fade_out_sec") or 0.0))
+        except (TypeError, ValueError):
+            eff_fade_out = 0.0
+    try:
+        proj_fade_in = max(0.0, float(proj_meta.get("audio_fade_in_sec") or 0.0))
+    except (TypeError, ValueError):
+        proj_fade_in = 0.0
+    eff_fade_in = proj_fade_in if proj_fade_in > 0.0 else (0.35 if eff_fade_out > 0.0 else 0.0)
+    return eff_show_title, eff_fade_out, eff_fade_in
 
 
 def _format_srt_time(seconds: float) -> str:
@@ -245,12 +443,33 @@ def parse_srt(srt_path: pathlib.Path) -> list[SubtitleEntry]:
     return entries
 
 
-def write_srt(entries: list[SubtitleEntry], output_srt: pathlib.Path) -> int:
-    """Write SubtitleEntry items into an .srt file and return cue count."""
+def derive_bilingual_srt_paths(base_path: pathlib.Path) -> tuple[pathlib.Path, pathlib.Path]:
+    """Return `(vi_srt_path, en_srt_path)` derived from an `.mp4` or `.srt` base path."""
+    bp = pathlib.Path(base_path)
+    stem = bp.stem
+    low = stem.lower()
+    if low.endswith("_vi") or low.endswith("_en"):
+        root_stem = stem[:-3]
+    else:
+        root_stem = stem
+    return (
+        bp.parent / f"{root_stem}_vi.srt",
+        bp.parent / f"{root_stem}_en.srt",
+    )
+
+
+def write_srt(
+    entries: list[SubtitleEntry],
+    output_srt: pathlib.Path,
+    *,
+    lang: str = "vi",
+) -> int:
+    """Write SubtitleEntry items into an .srt file (`vi` or `en`) and return cue count."""
+    use_en = str(lang or "vi").strip().lower() == "en"
     blocks: list[str] = []
     idx = 1
     for entry in entries:
-        text = str(entry.text).strip()
+        text = str(entry.text_en if use_en else entry.text).strip()
         if not text:
             continue
         start = max(0.0, float(entry.start_sec))
@@ -261,6 +480,99 @@ def write_srt(entries: list[SubtitleEntry], output_srt: pathlib.Path) -> int:
     output_srt.parent.mkdir(parents=True, exist_ok=True)
     output_srt.write_text("\n".join(blocks), encoding="utf-8")
     return len(blocks)
+
+
+def export_bilingual_srt_files(
+    entries: list[SubtitleEntry],
+    base_path: pathlib.Path,
+    *,
+    also_write_default_srt: bool = False,
+) -> dict[str, Any]:
+    """Write `_vi.srt` and (if present) `_en.srt` from timeline `SubtitleEntry` items."""
+    bp = pathlib.Path(base_path)
+    vi_path, en_path = derive_bilingual_srt_paths(bp)
+    has_vi = any(str(e.text or "").strip() for e in entries)
+    has_en = any(str(e.text_en or "").strip() for e in entries)
+
+    vi_count = 0
+    if has_vi or not has_en:
+        vi_count = write_srt(entries, vi_path, lang="vi")
+    if also_write_default_srt and bp.suffix.lower() == ".srt" and bp != vi_path:
+        write_srt(entries, bp, lang="vi")
+
+    out_en_path: pathlib.Path | None = None
+    en_count = 0
+    if has_en:
+        en_count = write_srt(entries, en_path, lang="en")
+        out_en_path = en_path
+
+    return {
+        "vi_path": vi_path if (has_vi or not has_en) else None,
+        "vi_count": vi_count,
+        "en_path": out_en_path,
+        "en_count": en_count,
+    }
+
+
+def export_script_srt_only(
+    data: dict[str, Any],
+    outputs_dir: pathlib.Path,
+    *,
+    clips: list[ClipSpec] | None = None,
+    entries: list[SubtitleEntry] | None = None,
+    project_id: str | None = None,
+    output_base: pathlib.Path | None = None,
+) -> tuple[bool, str, dict[str, Any]]:
+    """Export standalone bilingual `.srt` files (`_vi.srt` + `_en.srt`) without encoding video."""
+    proj = (data or {}).get("project") or {}
+    pid = str(project_id or proj.get("id") or "project").strip() or "project"
+
+    if entries is not None:
+        eff_entries = list(entries)
+    else:
+        if clips is not None:
+            eff_clips = [c for c in clips if c.include]
+        else:
+            state_map = _load_project_state_dict(outputs_dir, pid)
+            choice_hook = str(proj.get("choice_hook") or "").strip()
+            eff_clips = []
+            for sh in (data or {}).get("shots") or []:
+                sid = str(sh.get("id") or "").strip()
+                if not sid:
+                    continue
+                vp = _resolve_shot_video_path(outputs_dir, pid, sid, state_map)
+                try:
+                    nom_dur = float(sh.get("duration", 0) or 0.0)
+                except (TypeError, ValueError):
+                    nom_dur = 0.0
+                eff_clips.append(
+                    ClipSpec(
+                        clip_id=sid,
+                        title=str(sh.get("title") or sid),
+                        video_path=vp,
+                        subs=list(sh.get("subs") or []),
+                        nominal_duration=nom_dur,
+                        include=True,
+                        header_text=choice_hook,
+                    )
+                )
+        eff_entries, _ = build_timeline_subtitles(eff_clips, use_actual_duration=True)
+
+    if not eff_entries:
+        return False, f"Kịch bản '{pid}' không có dòng phụ đề nào để xuất .SRT.", {}
+
+    target_base = (
+        pathlib.Path(output_base)
+        if output_base is not None
+        else (pathlib.Path(outputs_dir) / pid / f"{pid}.srt")
+    )
+    res = export_bilingual_srt_files(eff_entries, target_base, also_write_default_srt=False)
+    parts: list[str] = []
+    if res["vi_path"] is not None:
+        parts.append(f"VI: {res['vi_count']} dòng -> {res['vi_path']}")
+    if res["en_path"] is not None:
+        parts.append(f"EN: {res['en_count']} dòng -> {res['en_path']}")
+    return True, f"Đã xuất phụ đề .SRT ({pid}): " + " | ".join(parts), res
 
 
 def build_timeline_subtitles(
@@ -285,11 +597,12 @@ def build_timeline_subtitles(
         durations.append(dur)
 
         for sub in clip.subs or []:
-            text = str(sub.get("vi", "")).strip()
-            if not text:
+            text = str(sub.get("vi", "") or sub.get("text", "")).strip()
+            text_en = str(sub.get("en", "") or sub.get("subtitle_en", "")).strip()
+            if not text and not text_en:
                 continue
-            local_start = max(0.0, float(sub.get("from", 0.0)))
-            local_end = float(sub.get("to", local_start + 0.5))
+            local_start = max(0.0, float(sub.get("from", sub.get("start", 0.0))))
+            local_end = float(sub.get("to", sub.get("end", local_start + 0.5)))
             if dur > 0.0:
                 local_start = min(local_start, max(0.0, dur - 0.2))
                 local_end = min(local_end, dur)
@@ -301,6 +614,7 @@ def build_timeline_subtitles(
                     end_sec=round(offset + local_end, 3),
                     text=text,
                     shot_id=clip.clip_id,
+                    text_en=text_en,
                 )
             )
         offset += dur
@@ -343,8 +657,10 @@ def export_srt(
     data: dict[str, Any],
     output_srt: pathlib.Path,
     actual_video_paths: dict[str, pathlib.Path] | None = None,
+    *,
+    lang: str = "vi",
 ) -> int:
-    """Export cumulative Vietnamese subtitles from all shots into an .srt file."""
+    """Export cumulative Vietnamese or English subtitles from all shots into an .srt file."""
     if actual_video_paths:
         clips: list[ClipSpec] = []
         for shot in data.get("shots") or []:
@@ -361,8 +677,9 @@ def export_srt(
                 )
             )
         entries, _ = build_timeline_subtitles(clips, use_actual_duration=True)
-        return write_srt(entries, output_srt)
+        return write_srt(entries, output_srt, lang=lang)
 
+    use_en = str(lang or "vi").strip().lower() == "en"
     blocks: list[str] = []
     idx = 1
     offset = 0.0
@@ -370,11 +687,15 @@ def export_srt(
     for shot in data.get("shots") or []:
         dur = float(shot.get("duration", 0))
         for sub in shot.get("subs") or []:
-            text = str(sub.get("vi", "")).strip()
+            text = str(
+                (sub.get("en", "") or sub.get("subtitle_en", ""))
+                if use_en
+                else (sub.get("vi", "") or sub.get("text", ""))
+            ).strip()
             if not text:
                 continue
-            start = offset + float(sub.get("from", 0))
-            end = offset + float(sub.get("to", 0))
+            start = offset + float(sub.get("from", sub.get("start", 0)))
+            end = offset + float(sub.get("to", sub.get("end", 0)))
             if end <= start:
                 end = start + 0.5
             blocks.append(f"{idx}\n{_format_srt_time(start)} --> {_format_srt_time(end)}\n{text}\n")
@@ -738,7 +1059,7 @@ def compute_smooth_ducking_envelope(
     sample_rate: int,
     duck_gain: float,
     attack_sec: float = 0.14,
-    release_sec: float = 0.36,
+    release_sec: float = 0.55,
 ) -> np.ndarray:
     """Compute a smooth per-sample gain envelope that ducks cleanly when speech_mask > 0."""
     n = speech_mask.size
@@ -766,7 +1087,7 @@ def compute_smooth_ducking_envelope(
     for shift in range(1, post_c + 1):
         dilated[shift:] |= active[:-shift]
 
-    win = max(3, int(round(0.22 * (sample_rate / hop))))
+    win = max(3, int(round(0.28 * (sample_rate / hop))))
     if win % 2 == 0:
         win += 1
     kernel = np.hanning(win + 2)[1:-1].astype(np.float32)
@@ -1024,11 +1345,19 @@ def assemble_video_with_subtitles(
     else:
         entries, _ = build_timeline_subtitles(active_clips, use_actual_duration=True)
 
+    saved_srt_note = ""
     if export_srt_path is not None:
         srt_entries = entries
         if not srt_entries and show_item_title:
             srt_entries = build_item_title_entries(active_clips, use_actual_duration=True)
-        write_srt(srt_entries, pathlib.Path(export_srt_path))
+        exp_p = pathlib.Path(export_srt_path)
+        write_srt(srt_entries, exp_p, lang="vi")
+        if any(str(e.text_en or "").strip() for e in srt_entries):
+            biling = export_bilingual_srt_files(
+                srt_entries, exp_p, also_write_default_srt=False
+            )
+            if biling["vi_path"] is not None and biling["en_path"] is not None:
+                saved_srt_note = f"SRT: {biling['vi_path'].name} + {biling['en_path'].name}"
 
     style = subtitle_style or SubtitleStyle()
     title_style = item_title_style or build_item_title_style(style)
@@ -1382,6 +1711,8 @@ def assemble_video_with_subtitles(
             note_parts.append(f"file nền không giọng: {saved_novoice_wav.name}")
         if bgm_chosen_name:
             note_parts.append(f"🎵 BGM: {bgm_chosen_name}")
+        if saved_srt_note:
+            note_parts.append(saved_srt_note)
         if clip_audio_fade_out_sec > 0.0:
             note_parts.append(f"fade-out nhạc {float(clip_audio_fade_out_sec):g}s cuối mỗi cảnh")
         if used_alt:

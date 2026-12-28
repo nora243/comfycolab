@@ -147,6 +147,10 @@ class ScriptCatalogEntry:
     publish: PublishStatusInfo = dataclasses.field(default_factory=PublishStatusInfo)
 
     @property
+    def episode_number(self) -> int | None:
+        return extract_episode_number(self.script_path, self.title)
+
+    @property
     def progress_text(self) -> str:
         if self.status_key == "error":
             return "—"
@@ -492,6 +496,70 @@ def inspect_script_entry(
 
 def _natural_sort_key(text: str) -> list[Any]:
     return [int(tok) if tok.isdigit() else tok.lower() for tok in re.split(r"(\d+)", text)]
+
+
+_EPISODE_LEADING_SINGLE_RE = re.compile(r"^(?:[a-zA-Z]{1,12}[_\-]?)?(\d+)(?:$|[_\-.\s])")
+_EPISODE_EXPLICIT_STEM_RE = re.compile(
+    r"(?:^|[_\-\s])(?:tập|tap|ep|episode)[_\-\s]?(\d+)(?:$|[_\-.\s])",
+    re.IGNORECASE,
+)
+_EPISODE_LEADING_MULTI_RE = re.compile(
+    r"^[a-zA-Z]+(?:[_\-][a-zA-Z]+)+[_\-]?(\d+)(?:$|[_\-.\s])"
+)
+_EPISODE_EXPLICIT_TITLE_RE = re.compile(
+    r"(?:^|[\s\-–—:|(\[])(?:tập|tap|ep(?:isode)?)\.?\s*(\d+)(?:$|[\s\-–—:.,)\]])",
+    re.IGNORECASE,
+)
+
+
+def extract_episode_number(script_path: pathlib.Path, title: str = "") -> int | None:
+    """Extract episode number from script filename or explicit episode tag in title."""
+    stem = script_path.stem
+
+    m = _EPISODE_LEADING_SINGLE_RE.match(stem)
+    if m:
+        return int(m.group(1))
+
+    m = _EPISODE_EXPLICIT_STEM_RE.search(stem)
+    if m:
+        return int(m.group(1))
+
+    m = _EPISODE_LEADING_MULTI_RE.match(stem)
+    if m:
+        return int(m.group(1))
+
+    if title:
+        m = _EPISODE_EXPLICIT_TITLE_RE.search(title)
+        if m:
+            return int(m.group(1))
+
+    return None
+
+
+def sort_catalog_entries(
+    entries: list[ScriptCatalogEntry], *, descending: bool = True
+) -> list[ScriptCatalogEntry]:
+    """Sort catalog entries by folder ascending and episode number within each folder."""
+    ordered = list(entries)
+    if descending:
+        ordered.sort(key=lambda e: _natural_sort_key(e.script_path.name), reverse=True)
+        ordered.sort(
+            key=lambda e: (
+                0 if e.episode_number is not None else 1,
+                -(e.episode_number or 0),
+            )
+        )
+        ordered.sort(key=lambda e: _natural_sort_key(e.folder_rel))
+    else:
+        ordered.sort(key=lambda e: _natural_sort_key(e.script_path.name))
+        ordered.sort(
+            key=lambda e: (
+                0 if e.episode_number is not None else 1,
+                e.episode_number or 0,
+            )
+        )
+        ordered.sort(key=lambda e: _natural_sort_key(e.folder_rel))
+    return ordered
 
 
 def load_publish_history(publish_dir: pathlib.Path) -> dict[str, dict[str, Any]]:
@@ -859,6 +927,8 @@ def scan_scripts_catalog(
                     node.published_scripts += 1
                 elif entry.publish.is_queued:
                     node.queued_scripts += 1
+
+    entries = sort_catalog_entries(entries, descending=True)
 
     # Re-order folders parent-first and naturally sorted within each depth
     ordered_keys = sorted(

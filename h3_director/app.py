@@ -55,23 +55,30 @@ from h3_director.postprocess import (
     BgmConfig,
     ClipSpec,
     FONT_PRESETS,
+    PostProcessBatchItem,
     SUBTITLE_COLOR_PRESETS,
     SUBTITLE_POSITION_PRESETS,
     SubtitleEntry,
     SubtitleStyle,
     assemble_video_with_subtitles,
     build_item_title_style,
+    build_script_post_clips,
     build_timeline_subtitles,
+    compute_post_output_path,
+    export_bilingual_srt_files,
+    export_script_srt_only,
     export_srt,
     export_voice_only_wav,
     extract_item_display_name,
     extract_last_frame,
+    inspect_post_batch_item,
     list_bgm_mood_folders,
     merge_videos_ffmpeg,
     parse_srt,
     probe_video_info,
     render_item_title_on_image,
     render_subtitle_on_image,
+    resolve_post_script_audio_title_options,
     write_srt,
 )
 from h3_director.tts_dubbing import (
@@ -351,6 +358,11 @@ class H3DirectorApp:
         self._post_last_output: pathlib.Path | None = None
         self._post_running: bool = False
         self.post_cancel_event = threading.Event()
+        self._post_batch_items: list[PostProcessBatchItem] = []
+        self._post_batch_lock = threading.RLock()
+        self.var_post_batch_summary = tk.StringVar(
+            value="Chưa chọn hàng đợi nhiều JSON (đang ở chế độ ghép 1 kịch bản hiện tại)."
+        )
 
         self.var_post_burn_sub = tk.BooleanVar(value=True)
         self.var_post_show_item_title = tk.BooleanVar(value=False)
@@ -371,6 +383,7 @@ class H3DirectorApp:
         self.var_sub_edit_start = tk.StringVar(value="0.0")
         self.var_sub_edit_end = tk.StringVar(value="3.0")
         self.var_sub_edit_text = tk.StringVar(value="")
+        self.var_sub_edit_text_en = tk.StringVar(value="")
 
         # Post-processing 3-bus audio: Local TTS (.SRT dubbing) + Seamless BGM library
         self.bgm_dir = PROJECT_ROOT / "bgm"
@@ -1283,18 +1296,114 @@ class H3DirectorApp:
         paned.add(left, weight=3)
         paned.add(right, weight=3)
 
-        # ---- Left top: Clip sequence ----
-        clips_lf = ttk.LabelFrame(
-            left, text="1. Danh sách phân cảnh ghép thành video dài", padding=8
+        # ---- Left pane: vertical paned window (0. Batch JSON queue | 1. Clips | 2. VietSub) ----
+        left_paned = ttk.PanedWindow(left, orient=tk.VERTICAL)
+        left_paned.pack(fill=tk.BOTH, expand=True)
+
+        # ---- Left top: Multi-JSON batch post-processing queue ----
+        batch_lf = ttk.LabelFrame(
+            left_paned, text="0. Hàng đợi nhiều file JSON (chạy hậu kỳ 1 lượt)", padding=6
         )
-        clips_lf.pack(fill=tk.BOTH, expand=True, pady=(0, 6))
+        left_paned.add(batch_lf, weight=2)
+
+        pb_btns = ttk.Frame(batch_lf)
+        pb_btns.pack(fill=tk.X, pady=(0, 4))
+        self.btn_post_batch_add = ttk.Button(
+            pb_btns,
+            text="+ Chọn nhiều JSON...",
+            command=self._on_post_batch_add_files,
+        )
+        self.btn_post_batch_add.pack(side=tk.LEFT, padx=(0, 3))
+        self.btn_post_batch_add_cur = ttk.Button(
+            pb_btns,
+            text="+ Kịch bản đang mở",
+            command=self._on_post_batch_add_current,
+        )
+        self.btn_post_batch_add_cur.pack(side=tk.LEFT, padx=2)
+        self.btn_post_batch_toggle = ttk.Button(
+            pb_btns,
+            text="☑ Bật/Tắt",
+            command=self._on_post_batch_toggle_selected,
+        )
+        self.btn_post_batch_toggle.pack(side=tk.LEFT, padx=2)
+        self.btn_post_batch_up = ttk.Button(
+            pb_btns, text="▲", width=3, command=lambda: self._on_post_batch_move(-1)
+        )
+        self.btn_post_batch_up.pack(side=tk.LEFT, padx=1)
+        self.btn_post_batch_down = ttk.Button(
+            pb_btns, text="▼", width=3, command=lambda: self._on_post_batch_move(1)
+        )
+        self.btn_post_batch_down.pack(side=tk.LEFT, padx=1)
+        self.btn_post_batch_remove = ttk.Button(
+            pb_btns, text="✕ Gỡ", width=6, command=self._on_post_batch_remove_selected
+        )
+        self.btn_post_batch_remove.pack(side=tk.LEFT, padx=2)
+        self.btn_post_batch_clear = ttk.Button(
+            pb_btns, text="🗑 Xóa hết", command=self._on_post_batch_clear
+        )
+        self.btn_post_batch_clear.pack(side=tk.LEFT, padx=2)
+        self.btn_post_batch_rescan = ttk.Button(
+            pb_btns,
+            text="🔄",
+            width=3,
+            command=lambda: self.refresh_post_batch_queue(preserve_status=False),
+        )
+        self.btn_post_batch_rescan.pack(side=tk.LEFT, padx=2)
+        self.btn_post_batch_preview = ttk.Button(
+            pb_btns, text="👁 Xem", command=self._on_post_batch_load_selected
+        )
+        self.btn_post_batch_preview.pack(side=tk.RIGHT)
+
+        pb_wrap = ttk.Frame(batch_lf)
+        pb_wrap.pack(fill=tk.BOTH, expand=True)
+        pb_cols = ("use", "idx", "file", "ready", "status")
+        self.tree_post_batch = ttk.Treeview(
+            pb_wrap, columns=pb_cols, show="headings", selectmode="extended", height=4
+        )
+        for col, heading, width, anchor in [
+            ("use", "Chạy", 40, tk.CENTER),
+            ("idx", "#", 28, tk.CENTER),
+            ("file", "File JSON / Dự án", 210, tk.W),
+            ("ready", "Cảnh", 62, tk.CENTER),
+            ("status", "Trạng thái hậu kỳ", 185, tk.W),
+        ]:
+            self.tree_post_batch.heading(col, text=heading)
+            self.tree_post_batch.column(col, width=width, anchor=anchor)
+
+        self.tree_post_batch.tag_configure("pb_ready", foreground="#15803d")
+        self.tree_post_batch.tag_configure("pb_partial", foreground="#b45309")
+        self.tree_post_batch.tag_configure("pb_missing", foreground="#6b7280")
+        self.tree_post_batch.tag_configure("pb_pending", foreground="#4b5563")
+        self.tree_post_batch.tag_configure("pb_running", foreground="#1d4ed8")
+        self.tree_post_batch.tag_configure("pb_done", foreground="#15803d")
+        self.tree_post_batch.tag_configure("pb_error", foreground="#b91c1c")
+        self.tree_post_batch.tag_configure("pb_skipped", foreground="#6b7280")
+        self.tree_post_batch.tag_configure("pb_cancelled", foreground="#b45309")
+
+        pb_vsb = ttk.Scrollbar(
+            pb_wrap, orient=tk.VERTICAL, command=self.tree_post_batch.yview
+        )
+        self.tree_post_batch.configure(yscrollcommand=pb_vsb.set)
+        self.tree_post_batch.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        pb_vsb.pack(side=tk.RIGHT, fill=tk.Y)
+        self.tree_post_batch.bind("<Double-1>", self._on_post_batch_double_click)
+
+        ttk.Label(
+            batch_lf, textvariable=self.var_post_batch_summary, foreground="#0f766e"
+        ).pack(anchor=tk.W, pady=(2, 0))
+
+        # ---- Left middle: Clip sequence ----
+        clips_lf = ttk.LabelFrame(
+            left_paned, text="1. Danh sách phân cảnh ghép thành video dài", padding=8
+        )
+        left_paned.add(clips_lf, weight=2)
 
         clips_wrap = ttk.Frame(clips_lf)
         clips_wrap.pack(fill=tk.BOTH, expand=True)
 
         clip_cols = ("use", "idx", "id", "title", "dur", "subs", "status")
         self.tree_post_clips = ttk.Treeview(
-            clips_wrap, columns=clip_cols, show="headings", selectmode="browse", height=7
+            clips_wrap, columns=clip_cols, show="headings", selectmode="browse", height=5
         )
         clip_specs = [
             ("use", "Ghép", 44, tk.CENTER),
@@ -1354,13 +1463,13 @@ class H3DirectorApp:
             clips_lf, textvariable=self.var_post_summary, foreground="#1d4ed8"
         ).pack(anchor=tk.W, pady=(2, 0))
 
-        # ---- Left bottom: VietSub timeline & inline editor ----
+        # ---- Left bottom: Bilingual VietSub / EngSub timeline & inline editor ----
         subs_lf = ttk.LabelFrame(
-            left,
-            text="2. Phụ đề VietSub (tự động đồng bộ theo thời lượng video thực)",
+            left_paned,
+            text="2. Phụ đề VietSub / EngSub (tự động đồng bộ theo thời lượng video thực)",
             padding=8,
         )
-        subs_lf.pack(fill=tk.BOTH, expand=True)
+        left_paned.add(subs_lf, weight=3)
 
         src_row = ttk.Frame(subs_lf)
         src_row.pack(fill=tk.X, pady=(0, 6))
@@ -1390,15 +1499,16 @@ class H3DirectorApp:
 
         subs_wrap = ttk.Frame(subs_lf)
         subs_wrap.pack(fill=tk.BOTH, expand=True)
-        sub_cols = ("shot", "start", "end", "text")
+        sub_cols = ("shot", "start", "end", "text", "text_en")
         self.tree_post_subs = ttk.Treeview(
-            subs_wrap, columns=sub_cols, show="headings", selectmode="browse", height=7
+            subs_wrap, columns=sub_cols, show="headings", selectmode="browse", height=5
         )
         for col, heading, width, anchor in [
-            ("shot", "Cảnh", 95, tk.W),
-            ("start", "Từ (s)", 68, tk.CENTER),
-            ("end", "Đến (s)", 68, tk.CENTER),
-            ("text", "Nội dung VietSub", 360, tk.W),
+            ("shot", "Cảnh", 85, tk.W),
+            ("start", "Từ (s)", 58, tk.CENTER),
+            ("end", "Đến (s)", 58, tk.CENTER),
+            ("text", "Nội dung VietSub", 220, tk.W),
+            ("text_en", "Nội dung EngSub (EN)", 220, tk.W),
         ]:
             self.tree_post_subs.heading(col, text=heading)
             self.tree_post_subs.column(col, width=width, anchor=anchor)
@@ -1433,6 +1543,13 @@ class H3DirectorApp:
         ttk.Button(
             edit_row, text="✕ Xóa", width=6, command=self._on_post_delete_sub_row
         ).pack(side=tk.LEFT, padx=(2, 0))
+
+        edit_row_en = ttk.Frame(subs_lf)
+        edit_row_en.pack(fill=tk.X, pady=(3, 0))
+        ttk.Label(edit_row_en, text="EngSub (EN):").pack(side=tk.LEFT)
+        ttk.Entry(edit_row_en, textvariable=self.var_sub_edit_text_en).pack(
+            side=tk.LEFT, fill=tk.X, expand=True, padx=(4, 0)
+        )
 
         # ---- Right pane: Pinned export footer + vertically scrollable preview/settings body ----
         right_footer = ttk.Frame(right)
@@ -1504,7 +1621,7 @@ class H3DirectorApp:
         ).grid(row=0, column=0, sticky=tk.W, pady=1)
         ttk.Checkbutton(
             chk_row,
-            text="Xuất kèm file .SRT đồng bộ",
+            text="Xuất kèm file .SRT đồng bộ (VI + EN)",
             variable=self.var_post_auto_srt,
         ).grid(row=0, column=1, sticky=tk.W, padx=(6, 0), pady=1)
         ttk.Checkbutton(
@@ -1622,19 +1739,22 @@ class H3DirectorApp:
             state="readonly",
             width=18,
         )
-        self.cmb_post_tts_engine.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(4, 6))
+        self.cmb_post_tts_engine.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(4, 0))
         self.cmb_post_tts_engine.bind(
             "<<ComboboxSelected>>", self._on_post_tts_engine_changed
         )
-        ttk.Label(tts_row1, text="Giọng chính:").pack(side=tk.LEFT)
+
+        tts_row_voice = ttk.Frame(tts_lf)
+        tts_row_voice.pack(fill=tk.X, pady=2)
+        ttk.Label(tts_row_voice, text="Giọng chính:").pack(side=tk.LEFT)
         self.cmb_post_tts_voice = ttk.Combobox(
-            tts_row1,
+            tts_row_voice,
             textvariable=self.var_post_tts_voice,
             values=tuple(self._vieneu_voice_map.keys()),
             state="readonly",
-            width=22,
+            width=38,
         )
-        self.cmb_post_tts_voice.pack(side=tk.LEFT, padx=(4, 0))
+        self.cmb_post_tts_voice.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(4, 0))
 
         tts_row_pv = ttk.Frame(tts_lf)
         tts_row_pv.pack(fill=tk.X, pady=2)
@@ -1740,12 +1860,12 @@ class H3DirectorApp:
         out_row = ttk.Frame(right_footer)
         out_row.pack(fill=tk.X, pady=(0, 4))
         ttk.Label(out_row, text="File xuất:").pack(side=tk.LEFT)
-        ttk.Entry(out_row, textvariable=self.var_post_output_path).pack(
-            side=tk.LEFT, fill=tk.X, expand=True, padx=4
-        )
-        ttk.Button(
+        self.ent_post_output_path = ttk.Entry(out_row, textvariable=self.var_post_output_path)
+        self.ent_post_output_path.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=4)
+        self.btn_post_browse_output = ttk.Button(
             out_row, text="Chọn...", command=self._on_post_browse_output
-        ).pack(side=tk.LEFT)
+        )
+        self.btn_post_browse_output.pack(side=tk.LEFT)
 
         act_row = ttk.Frame(right_footer)
         act_row.pack(fill=tk.X)
@@ -1755,6 +1875,12 @@ class H3DirectorApp:
             command=self._on_post_assemble_video,
         )
         self.btn_post_render.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(0, 4))
+        self.btn_post_export_srt_only = ttk.Button(
+            act_row,
+            text="📝 Chỉ xuất .SRT (VI+EN)",
+            command=self._on_post_export_srt,
+        )
+        self.btn_post_export_srt_only.pack(side=tk.LEFT, padx=(0, 4))
         self.btn_post_cancel = ttk.Button(
             act_row,
             text="⏹ Hủy",
@@ -2165,6 +2291,13 @@ class H3DirectorApp:
             state=tk.DISABLED,
         )
         self.btn_catalog_send_batch.pack(side=tk.RIGHT)
+        self.btn_catalog_send_postprocess = ttk.Button(
+            s_act,
+            text="🎬 Mở ở Hậu kỳ (Tab 5)",
+            command=self._on_catalog_send_to_postprocess,
+            state=tk.DISABLED,
+        )
+        self.btn_catalog_send_postprocess.pack(side=tk.RIGHT, padx=(0, 4))
 
         pub_act = ttk.Frame(scripts_frame)
         pub_act.pack(fill=tk.X, pady=(4, 0))
@@ -6893,6 +7026,7 @@ class H3DirectorApp:
                     f"{entry.start_sec:.2f}",
                     f"{entry.end_sec:.2f}",
                     entry.text.replace("\n", " / "),
+                    entry.text_en.replace("\n", " / "),
                 ),
             )
         if sel_idx is not None and self.tree_post_subs.exists(str(sel_idx)):
@@ -6906,9 +7040,15 @@ class H3DirectorApp:
             c for c in self._post_clips if c.include and c.video_path.is_file()
         ]
         total_dur = sum(self._post_clip_durations.get(c.clip_id, 0.0) for c in ready_included)
+        en_count = sum(1 for e in self._post_subs if str(e.text_en or "").strip())
+        sub_txt = (
+            f"{len(self._post_subs)} dòng VietSub / {en_count} EngSub"
+            if en_count > 0
+            else f"{len(self._post_subs)} dòng VietSub"
+        )
         self.var_post_summary.set(
             f"Sẵn sàng ghép: {len(ready_included)}/{len(self._post_clips)} cảnh có video"
-            f" | Tổng thời lượng: {total_dur:.1f}s | {len(self._post_subs)} dòng VietSub"
+            f" | Tổng thời lượng: {total_dur:.1f}s | {sub_txt}"
         )
 
     def _on_post_clip_select(self, _event=None) -> None:
@@ -7158,6 +7298,7 @@ class H3DirectorApp:
             self.var_sub_edit_start.set(f"{e.start_sec:.2f}")
             self.var_sub_edit_end.set(f"{e.end_sec:.2f}")
             self.var_sub_edit_text.set(e.text.replace("\n", " | "))
+            self.var_sub_edit_text_en.set(e.text_en.replace("\n", " | "))
             self._schedule_post_preview_update()
 
     def _on_post_save_sub_row(self) -> None:
@@ -7174,14 +7315,17 @@ class H3DirectorApp:
             messagebox.showwarning("Sai định dạng", "Thời gian Từ(s) / Đến(s) phải là số.")
             return
         text = self.var_sub_edit_text.get().replace(" | ", "\n").strip()
-        if not text:
-            messagebox.showwarning("Thiếu nội dung", "Nội dung VietSub không được để trống.")
+        text_en = self.var_sub_edit_text_en.get().replace(" | ", "\n").strip()
+        if not text and not text_en:
+            messagebox.showwarning("Thiếu nội dung", "Nội dung VietSub/EngSub không được để trống.")
             return
         self._post_subs[idx].start_sec = round(start, 3)
         self._post_subs[idx].end_sec = round(end, 3)
         self._post_subs[idx].text = text
+        self._post_subs[idx].text_en = text_en
         self._render_post_subs_tree()
         self.tree_post_subs.selection_set(str(idx))
+        self._update_post_summary()
         self._schedule_post_preview_update()
 
     def _on_post_add_sub_row(self) -> None:
@@ -7194,8 +7338,15 @@ class H3DirectorApp:
             self.var_sub_edit_text.get().replace(" | ", "\n").strip()
             or "Phụ đề VietSub mới"
         )
+        text_en = self.var_sub_edit_text_en.get().replace(" | ", "\n").strip()
         self._post_subs.append(
-            SubtitleEntry(start_sec=round(start, 3), end_sec=round(end, 3), text=text, shot_id="CUSTOM")
+            SubtitleEntry(
+                start_sec=round(start, 3),
+                end_sec=round(end, 3),
+                text=text,
+                shot_id="CUSTOM",
+                text_en=text_en,
+            )
         )
         self._post_subs.sort(key=lambda e: (e.start_sec, e.end_sec))
         self._render_post_subs_tree()
@@ -7335,26 +7486,407 @@ class H3DirectorApp:
 
     def _set_post_running_ui(self, busy: bool) -> None:
         self._post_running = busy
-        if hasattr(self, "btn_post_render"):
-            self.btn_post_render.configure(state=tk.DISABLED if busy else tk.NORMAL)
-        if hasattr(self, "btn_post_export_voice"):
-            self.btn_post_export_voice.configure(state=tk.DISABLED if busy else tk.NORMAL)
+        state = tk.DISABLED if busy else tk.NORMAL
+        for btn_attr in (
+            "btn_post_render",
+            "btn_post_export_srt_only",
+            "btn_post_export_voice",
+            "btn_post_batch_add",
+            "btn_post_batch_add_cur",
+            "btn_post_batch_toggle",
+            "btn_post_batch_up",
+            "btn_post_batch_down",
+            "btn_post_batch_remove",
+            "btn_post_batch_clear",
+            "btn_post_batch_rescan",
+            "btn_post_batch_preview",
+        ):
+            btn = getattr(self, btn_attr, None)
+            if btn is not None:
+                btn.configure(state=state)
         if hasattr(self, "btn_post_cancel"):
             self.btn_post_cancel.configure(state=tk.NORMAL if busy else tk.DISABLED)
 
+    @staticmethod
+    def _norm_path_key(path: pathlib.Path) -> str:
+        try:
+            resolved = path.resolve()
+        except Exception:
+            resolved = path
+        return os.path.normcase(str(resolved))
+
+    def add_post_batch_script_paths(
+        self,
+        paths: list[pathlib.Path],
+        *,
+        reactivate_existing: bool = True,
+    ) -> int:
+        """Add script JSON paths to Tab 5 batch queue without duplicates; returns newly added count."""
+        with self._post_batch_lock:
+            idx_by_key: dict[str, int] = {
+                self._norm_path_key(item.path): idx
+                for idx, item in enumerate(self._post_batch_items)
+            }
+            added = 0
+            for raw_p in paths:
+                p = pathlib.Path(raw_p)
+                if not p.is_file():
+                    continue
+                key = self._norm_path_key(p)
+                if key in idx_by_key:
+                    if reactivate_existing:
+                        pos = idx_by_key[key]
+                        self._post_batch_items[pos] = inspect_post_batch_item(
+                            p, self.outputs_dir, include=True
+                        )
+                    continue
+                idx_by_key[key] = len(self._post_batch_items)
+                self._post_batch_items.append(
+                    inspect_post_batch_item(p, self.outputs_dir, include=True)
+                )
+                added += 1
+        self._render_post_batch_tree()
+        return added
+
+    def open_scripts_in_postprocess_tab(
+        self,
+        paths: list[pathlib.Path],
+        *,
+        replace_done: bool = True,
+    ) -> int:
+        """Send one or more script JSONs into Tab 5 queue, preview the first one, and switch to Tab 5."""
+        valid_paths = [pathlib.Path(p) for p in paths if pathlib.Path(p).is_file()]
+        if not valid_paths:
+            return 0
+        with self._post_batch_lock:
+            if (
+                replace_done
+                and self._post_batch_items
+                and all(
+                    item.status in ("done", "skipped", "cancelled")
+                    for item in self._post_batch_items
+                )
+            ):
+                self._post_batch_items.clear()
+        added = self.add_post_batch_script_paths(valid_paths, reactivate_existing=True)
+        self.load_script_file(valid_paths[0])
+        if hasattr(self, "tree_post_batch"):
+            first_key = self._norm_path_key(valid_paths[0])
+            with self._post_batch_lock:
+                match_idx = next(
+                    (
+                        i
+                        for i, it in enumerate(self._post_batch_items)
+                        if self._norm_path_key(it.path) == first_key
+                    ),
+                    None,
+                )
+            if match_idx is not None and self.tree_post_batch.exists(str(match_idx)):
+                self.tree_post_batch.selection_set(str(match_idx))
+                self.tree_post_batch.see(str(match_idx))
+        if hasattr(self, "tab_postprocess"):
+            self.notebook.select(self.tab_postprocess)
+        return added
+
+    def refresh_post_batch_queue(self, preserve_status: bool = True) -> None:
+        """Re-inspect Tab 5 queued scripts against `self.outputs_dir`."""
+        with self._post_batch_lock:
+            updated: list[PostProcessBatchItem] = []
+            for old in self._post_batch_items:
+                fresh = inspect_post_batch_item(old.path, self.outputs_dir, include=old.include)
+                if preserve_status and old.status in (
+                    "running",
+                    "done",
+                    "error",
+                    "cancelled",
+                    "skipped",
+                ):
+                    fresh.status = old.status
+                    fresh.status_detail = old.status_detail
+                    fresh.output_path = old.output_path
+                    fresh.error = old.error
+                updated.append(fresh)
+            self._post_batch_items = updated
+        self._render_post_batch_tree()
+
+    def _render_post_batch_tree(self) -> None:
+        with self._post_batch_lock:
+            items = list(self._post_batch_items)
+        if hasattr(self, "tree_post_batch"):
+            prev_sel = list(self.tree_post_batch.selection())
+            for iid in self.tree_post_batch.get_children():
+                self.tree_post_batch.delete(iid)
+            for idx, item in enumerate(items):
+                tag = f"pb_{item.status}"
+                self.tree_post_batch.insert(
+                    "",
+                    tk.END,
+                    iid=str(idx),
+                    values=(
+                        "☑" if item.include else "☐",
+                        idx + 1,
+                        f"{item.path.name} — {item.project_title}",
+                        f"{item.ready_shots}/{item.total_shots}",
+                        item.status_detail,
+                    ),
+                    tags=(tag,),
+                )
+            keep = [s for s in prev_sel if self.tree_post_batch.exists(s)]
+            if keep:
+                self.tree_post_batch.selection_set(keep)
+
+        total = len(items)
+        checked = sum(1 for it in items if it.include)
+        ready_checked = sum(
+            1 for it in items if it.include and it.data is not None and it.ready_shots > 0
+        )
+        if total == 0:
+            self.var_post_batch_summary.set(
+                "Chưa chọn hàng đợi nhiều JSON (đang ở chế độ ghép 1 kịch bản hiện tại)."
+            )
+            if hasattr(self, "btn_post_render"):
+                self.btn_post_render.configure(text="🎬 Ghép Video Hoàn Chỉnh (+ VietSub)")
+            if hasattr(self, "btn_post_export_srt_only"):
+                self.btn_post_export_srt_only.configure(text="📝 Chỉ xuất .SRT (VI+EN)")
+        else:
+            self.var_post_batch_summary.set(
+                f"Hàng đợi: {checked}/{total} kịch bản chọn chạy ({ready_checked} có video sẵn sàng) "
+                "— dùng cấu hình bên phải để ghép một lượt."
+            )
+            if hasattr(self, "btn_post_render"):
+                self.btn_post_render.configure(text=f"🚀 Ghép Hàng Loạt ({checked} file JSON)")
+            if hasattr(self, "btn_post_export_srt_only"):
+                self.btn_post_export_srt_only.configure(text=f"📝 Chỉ xuất .SRT ({checked} file)")
+
+        multi_mode = total > 1
+        out_state = tk.DISABLED if multi_mode else tk.NORMAL
+        if hasattr(self, "ent_post_output_path"):
+            self.ent_post_output_path.configure(state=out_state)
+        if hasattr(self, "btn_post_browse_output"):
+            self.btn_post_browse_output.configure(state=out_state)
+
+    def _schedule_render_post_batch(self) -> None:
+        if not hasattr(self, "tree_post_batch"):
+            return
+
+        def _do() -> None:
+            try:
+                if self.root.winfo_exists():
+                    self._render_post_batch_tree()
+            except tk.TclError:
+                pass
+
+        try:
+            self.root.after(0, _do)
+        except tk.TclError:
+            pass
+
+    def _on_post_batch_add_files(self) -> int:
+        if self._post_running:
+            return 0
+        init_dir = (
+            self.catalog_root
+            if self.catalog_root.is_dir()
+            else (PROJECT_ROOT / "kich-ban")
+        )
+        chosen = filedialog.askopenfilenames(
+            title="Chọn nhiều file kịch bản JSON để ghép video hậu kỳ",
+            initialdir=str(init_dir),
+            filetypes=[("JSON files", "*.json"), ("All files", "*.*")],
+        )
+        if not chosen:
+            return 0
+        paths = [pathlib.Path(p) for p in chosen]
+        was_empty = not self._post_batch_items
+        added = self.add_post_batch_script_paths(paths, reactivate_existing=True)
+        if was_empty and paths:
+            self.load_script_file(paths[0])
+        if added > 0:
+            self.log(f"[Hậu kỳ hàng loạt] Đã thêm {added} kịch bản JSON vào hàng đợi Tab 5.")
+        return added
+
+    def _on_post_batch_add_current(self) -> None:
+        if self._post_running:
+            return
+        if not self.script_path or not self.script_path.is_file():
+            messagebox.showinfo(
+                "Thông báo", "Kịch bản hiện tại chưa được lưu thành file JSON."
+            )
+            return
+        added = self.add_post_batch_script_paths([self.script_path], reactivate_existing=True)
+        if added == 0:
+            self.log("[Hậu kỳ hàng loạt] Kịch bản hiện tại đã có trong hàng đợi Tab 5.")
+
+    def _on_post_batch_toggle_selected(self) -> None:
+        if self._post_running or not hasattr(self, "tree_post_batch"):
+            return
+        indices = sorted({int(i) for i in self.tree_post_batch.selection() if i.isdigit()})
+        if not indices:
+            return
+        with self._post_batch_lock:
+            valid = [i for i in indices if 0 <= i < len(self._post_batch_items)]
+            if not valid:
+                return
+            target_state = not self._post_batch_items[valid[0]].include
+            for i in valid:
+                self._post_batch_items[i].include = target_state
+        self._render_post_batch_tree()
+        keep = [str(i) for i in indices if self.tree_post_batch.exists(str(i))]
+        if keep:
+            self.tree_post_batch.selection_set(keep)
+
+    def _on_post_batch_move(self, delta: int) -> None:
+        if self._post_running or not hasattr(self, "tree_post_batch"):
+            return
+        sel = [int(i) for i in self.tree_post_batch.selection() if i.isdigit()]
+        if len(sel) != 1:
+            return
+        idx = sel[0]
+        target = idx + delta
+        with self._post_batch_lock:
+            if not (0 <= idx < len(self._post_batch_items) and 0 <= target < len(self._post_batch_items)):
+                return
+            self._post_batch_items[idx], self._post_batch_items[target] = (
+                self._post_batch_items[target],
+                self._post_batch_items[idx],
+            )
+        self._render_post_batch_tree()
+        if self.tree_post_batch.exists(str(target)):
+            self.tree_post_batch.selection_set(str(target))
+
+    def _on_post_batch_remove_selected(self) -> None:
+        if self._post_running or not hasattr(self, "tree_post_batch"):
+            return
+        indices = sorted(
+            {int(i) for i in self.tree_post_batch.selection() if i.isdigit()},
+            reverse=True,
+        )
+        if not indices:
+            return
+        with self._post_batch_lock:
+            for idx in indices:
+                if 0 <= idx < len(self._post_batch_items):
+                    self._post_batch_items.pop(idx)
+        self._render_post_batch_tree()
+
+    def _on_post_batch_clear(self) -> None:
+        if self._post_running:
+            return
+        with self._post_batch_lock:
+            self._post_batch_items.clear()
+        self._render_post_batch_tree()
+
+    def _on_post_batch_double_click(self, event: Any) -> None:
+        if not hasattr(self, "tree_post_batch"):
+            return
+        row_id = self.tree_post_batch.identify_row(event.y)
+        col_id = self.tree_post_batch.identify_column(event.x)
+        if not row_id or not row_id.isdigit():
+            return
+        if col_id == "#1":
+            if self._post_running:
+                return
+            idx = int(row_id)
+            with self._post_batch_lock:
+                if 0 <= idx < len(self._post_batch_items):
+                    self._post_batch_items[idx].include = not self._post_batch_items[idx].include
+            self._render_post_batch_tree()
+            if self.tree_post_batch.exists(row_id):
+                self.tree_post_batch.selection_set(row_id)
+        else:
+            self.tree_post_batch.selection_set(row_id)
+            self._on_post_batch_load_selected()
+
+    def _on_post_batch_load_selected(self) -> None:
+        if not hasattr(self, "tree_post_batch"):
+            return
+        sel = [int(i) for i in self.tree_post_batch.selection() if i.isdigit()]
+        if not sel:
+            return
+        idx = sel[0]
+        with self._post_batch_lock:
+            if not (0 <= idx < len(self._post_batch_items)):
+                return
+            path = self._post_batch_items[idx].path
+        if path.is_file():
+            self.load_script_file(path)
+
     def _on_post_export_srt(self) -> None:
-        if not self.script_data:
+        if self._post_running:
+            return
+        if self._post_batch_items:
+            self.refresh_post_batch_queue(preserve_status=True)
+            with self._post_batch_lock:
+                selected = [
+                    it for it in self._post_batch_items if it.include and it.data is not None
+                ]
+            if not selected:
+                messagebox.showwarning(
+                    "Chưa chọn kịch bản",
+                    "Hãy tick chọn ít nhất 1 file JSON hợp lệ trong hàng đợi Tab 5 để xuất .SRT.",
+                )
+                return
+
+            done_lines: list[str] = []
+            errors: list[str] = []
+            for item in selected:
+                custom_entries: list[SubtitleEntry] | None = None
+                if (
+                    len(selected) == 1
+                    and self.script_path is not None
+                    and self._norm_path_key(self.script_path) == self._norm_path_key(item.path)
+                    and self._post_subs
+                ):
+                    custom_entries = list(self._post_subs)
+
+                ok, msg, res = export_script_srt_only(
+                    item.data or {},
+                    self.outputs_dir,
+                    entries=custom_entries,
+                    project_id=item.project_id,
+                )
+                self.log(f"[Hậu kỳ - Xuất SRT] {msg}")
+                if ok:
+                    done_lines.append(msg)
+                    tag = "VI+EN" if res.get("en_path") is not None else "VI"
+                    with self._post_batch_lock:
+                        if item.status != "done" or not item.output_path:
+                            item.status_detail = f"📝 Đã xuất SRT ({tag})"
+                else:
+                    errors.append(msg)
+            self._render_post_batch_tree()
+            summary = f"Đã xuất .SRT cho {len(done_lines)}/{len(selected)} kịch bản."
+            if done_lines:
+                preview = "\n".join(done_lines[:6])
+                if len(done_lines) > 6:
+                    preview += f"\n... (+{len(done_lines) - 6} kịch bản khác)"
+                summary += f"\n\n{preview}"
+            if errors:
+                summary += "\n\nLỗi:\n" + "\n".join(errors[:4])
+                messagebox.showwarning("Xuất phụ đề .SRT có cảnh báo", summary)
+            else:
+                messagebox.showinfo("Xuất phụ đề .SRT hoàn tất", summary)
+            return
+
+        if not self.script_data and not self._post_subs:
+            messagebox.showwarning(
+                "Chưa có kịch bản",
+                "Chưa có kịch bản hoặc phụ đề nào để xuất file .SRT.",
+            )
             return
         entries = list(self._post_subs)
-        if not entries and self._post_clips:
-            entries, _ = build_timeline_subtitles(self._post_clips, use_actual_duration=True)
-        srt_path = self._project_output_dir() / f"{self._project_id()}_vi.srt"
-        if entries:
-            count = write_srt(entries, srt_path)
+        ok, msg, _res = export_script_srt_only(
+            self.script_data or {},
+            self.outputs_dir,
+            clips=self._post_clips if self._post_clips else None,
+            entries=entries if entries else None,
+            project_id=self._project_id(),
+        )
+        self.log(f"[Hậu kỳ - Xuất SRT] {msg}")
+        if ok:
+            messagebox.showinfo("Xuất phụ đề .SRT", msg)
         else:
-            count = export_srt(self.script_data, srt_path)
-        self.log(f"[Hậu kỳ] Đã xuất {count} dòng VietSub đồng bộ -> {srt_path}")
-        messagebox.showinfo("Xuất phụ đề", f"Đã xuất {count} dòng VietSub:\n{srt_path}")
+            messagebox.showwarning("Xuất phụ đề .SRT", msg)
 
     def _on_post_export_voice_only(self) -> None:
         if self._post_running:
@@ -7425,6 +7957,9 @@ class H3DirectorApp:
     def _on_post_assemble_video(self) -> None:
         if self._post_running:
             messagebox.showwarning("Đang xử lý", "Quá trình ghép video hậu kỳ đang chạy.")
+            return
+        if self._post_batch_items:
+            self._on_post_assemble_batch()
             return
         if not self._post_clips and self.script_data:
             self.refresh_postprocess_tab(preserve_custom=False)
@@ -7555,6 +8090,278 @@ class H3DirectorApp:
                         messagebox.showerror("Ghép video thất bại", msg)
 
             self.root.after(0, _finish)
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def _on_post_assemble_batch(self) -> None:
+        self.refresh_post_batch_queue(preserve_status=False)
+        with self._post_batch_lock:
+            selected_items = [item for item in self._post_batch_items if item.include]
+        if not selected_items:
+            messagebox.showwarning(
+                "Chưa chọn kịch bản",
+                "Hãy tick chọn ít nhất 1 file JSON trong hàng đợi Tab 5 để ghép video.",
+            )
+            return
+
+        runnable = [it for it in selected_items if it.data is not None and it.ready_shots > 0]
+        unrunnable = [it for it in selected_items if it.data is None or it.ready_shots <= 0]
+        partial = [it for it in runnable if it.missing_shot_ids]
+
+        if not runnable:
+            messagebox.showwarning(
+                "Chưa có video",
+                "Các kịch bản đã chọn chưa có phân cảnh nào render xong để ghép video.",
+            )
+            return
+
+        if unrunnable or partial:
+            lines: list[str] = []
+            if unrunnable:
+                skip_names = ", ".join(it.path.name for it in unrunnable[:5])
+                if len(unrunnable) > 5:
+                    skip_names += f" (+{len(unrunnable) - 5})"
+                lines.append(f"• Bỏ qua {len(unrunnable)} kịch bản chưa có video/lỗi JSON: {skip_names}")
+            if partial:
+                part_names = ", ".join(
+                    f"{it.path.name} ({it.ready_shots}/{it.total_shots})" for it in partial[:5]
+                )
+                if len(partial) > 5:
+                    part_names += f" (+{len(partial) - 5})"
+                lines.append(f"• {len(partial)} kịch bản thiếu một số cảnh sẽ ghép các cảnh hiện có: {part_names}")
+            lines.append(f"\nBạn có muốn tiếp tục ghép {len(runnable)} kịch bản sẵn sàng không?")
+            if not messagebox.askyesno("Xác nhận ghép hàng loạt", "\n".join(lines)):
+                return
+
+        burn_sub = bool(self.var_post_burn_sub.get())
+        ui_show_item_title = bool(self.var_post_show_item_title.get())
+        try:
+            ui_fade_out_sec = max(0.0, float(self.var_post_audio_fade_out.get() or 0.0))
+        except (TypeError, ValueError):
+            ui_fade_out_sec = 0.0
+        auto_srt = bool(self.var_post_auto_srt.get())
+        style = self._current_subtitle_style()
+        title_style = build_item_title_style(style)
+        crf = self._current_post_crf()
+        tts_cfg = self._current_tts_dub_config()
+        bgm_cfg = self._current_bgm_config()
+        export_voice_wav = bool(self.var_post_export_voice_wav.get())
+        outputs_dir = self.outputs_dir
+
+        # Preserve user's manual clip/sub edits when running a single queued script matching current editor
+        custom_single_clips: list[ClipSpec] | None = None
+        custom_single_subs: list[SubtitleEntry] | None = None
+        custom_single_out: pathlib.Path | None = None
+        if (
+            len(runnable) == 1
+            and self.script_path is not None
+            and self._norm_path_key(self.script_path) == self._norm_path_key(runnable[0].path)
+            and self._post_clips
+        ):
+            snap_clips = [c for c in self._post_clips if c.include and c.video_path.is_file()]
+            if snap_clips:
+                custom_single_clips = snap_clips
+                if self.var_post_sub_source.get() == "srt" or runnable[0].missing_shot_ids:
+                    if self.var_post_sub_source.get() == "srt":
+                        custom_single_subs = list(self._post_subs)
+                    else:
+                        custom_single_subs, _ = build_timeline_subtitles(
+                            snap_clips, use_actual_duration=True
+                        )
+                else:
+                    custom_single_subs = list(self._post_subs)
+                out_raw = self.var_post_output_path.get().strip()
+                if out_raw:
+                    custom_single_out = pathlib.Path(out_raw)
+
+        with self._post_batch_lock:
+            for it in unrunnable:
+                if it.status != "error":
+                    it.status = "skipped"
+                    it.status_detail = "⏭ Bỏ qua (chưa có video)"
+            for it in runnable:
+                it.status = "pending"
+                it.status_detail = "⏳ Chờ ghép..."
+                it.error = ""
+        self._render_post_batch_tree()
+
+        self.post_cancel_event.clear()
+        self._set_post_running_ui(True)
+        self._set_progress(0.0, f"Đang chuẩn bị ghép hàng loạt {len(runnable)} kịch bản...")
+        self.log(f"[Hậu kỳ hàng loạt] Bắt đầu ghép {len(runnable)} file JSON bằng cấu hình Tab 5.")
+
+        def _worker() -> None:
+            bgm_used_tracks: set[pathlib.Path] = set()
+            done_count = 0
+            failed_list: list[tuple[str, str]] = []
+            last_ok_output: pathlib.Path | None = None
+            total = len(runnable)
+
+            for idx, item in enumerate(runnable):
+                if self.post_cancel_event.is_set():
+                    with self._post_batch_lock:
+                        for rem in runnable[idx:]:
+                            rem.status = "cancelled"
+                            rem.status_detail = "⏹ Đã hủy"
+                    self._schedule_render_post_batch()
+                    break
+
+                with self._post_batch_lock:
+                    item.status = "running"
+                    item.status_detail = f"🎬 Đang ghép ({idx + 1}/{total})..."
+                self._schedule_render_post_batch()
+
+                data = item.data or {}
+                if custom_single_clips is not None:
+                    ready_clips = list(custom_single_clips)
+                    entries = list(custom_single_subs or [])
+                else:
+                    ready_clips, _ = build_script_post_clips(data, outputs_dir, item.project_id)
+                    entries, _ = build_timeline_subtitles(ready_clips, use_actual_duration=True)
+
+                if not ready_clips:
+                    with self._post_batch_lock:
+                        item.status = "skipped"
+                        item.status_detail = "⏭ Bỏ qua (không còn file video)"
+                    self._schedule_render_post_batch()
+                    continue
+
+                eff_show_title, eff_fade_out, eff_fade_in = resolve_post_script_audio_title_options(
+                    data,
+                    ui_show_item_title=ui_show_item_title,
+                    ui_fade_out_sec=ui_fade_out_sec,
+                )
+                out_mp4 = (
+                    custom_single_out
+                    if custom_single_out is not None
+                    else compute_post_output_path(
+                        outputs_dir,
+                        item.project_id,
+                        burn_subtitles=burn_sub,
+                        show_item_title=eff_show_title,
+                        tts_enabled=bool(tts_cfg.enabled),
+                    )
+                )
+                srt_out = out_mp4.with_suffix(".srt") if auto_srt else None
+                voice_wav_out = (
+                    out_mp4.with_name(f"{out_mp4.stem}_voice.wav")
+                    if (tts_cfg.enabled and export_voice_wav)
+                    else None
+                )
+                novoice_wav_out = (
+                    out_mp4.with_name(f"{out_mp4.stem}_novoice.wav")
+                    if export_voice_wav
+                    else None
+                )
+
+                def _item_progress(pct: float, msg_p: str, _i: int = idx, _name: str = item.path.name) -> None:
+                    overall = ((_i + max(0.0, min(100.0, float(pct))) / 100.0) / total) * 100.0
+                    self._set_progress(overall, f"[{_i + 1}/{total}] {_name}: {msg_p}")
+
+                self.log(
+                    f"[Hậu kỳ hàng loạt {idx + 1}/{total}] Đang ghép {item.path.name} ({len(ready_clips)} cảnh) -> {out_mp4}"
+                )
+                ok, msg = assemble_video_with_subtitles(
+                    ready_clips,
+                    out_mp4,
+                    burn_subtitles=burn_sub,
+                    subtitle_entries=entries,
+                    subtitle_style=style,
+                    show_item_title=eff_show_title,
+                    item_title_style=title_style,
+                    export_srt_path=srt_out,
+                    export_voice_wav_path=voice_wav_out,
+                    export_novoice_wav_path=novoice_wav_out,
+                    clip_audio_fade_out_sec=eff_fade_out,
+                    clip_audio_fade_in_sec=eff_fade_in,
+                    tts_config=tts_cfg,
+                    bgm_config=bgm_cfg,
+                    bgm_used_tracks=bgm_used_tracks,
+                    crf=crf,
+                    on_progress=_item_progress,
+                    cancel_event=self.post_cancel_event,
+                )
+
+                if ok:
+                    actual_out = out_mp4
+                    if " -> " in msg:
+                        cand = pathlib.Path(msg.rsplit(" -> ", 1)[-1].strip())
+                        if cand.is_file():
+                            actual_out = cand
+                    with self._post_batch_lock:
+                        item.status = "done"
+                        item.output_path = actual_out
+                        item.status_detail = f"✅ Xong: {actual_out.name}"
+                    done_count += 1
+                    last_ok_output = actual_out
+                    self.log(f"[Hậu kỳ hàng loạt - {item.path.name}] {msg}")
+                elif self.post_cancel_event.is_set():
+                    with self._post_batch_lock:
+                        item.status = "cancelled"
+                        item.status_detail = "⏹ Đã hủy"
+                        for rem in runnable[idx + 1 :]:
+                            rem.status = "cancelled"
+                            rem.status_detail = "⏹ Đã hủy"
+                    self.log(f"[Hậu kỳ hàng loạt] Đã hủy tại {item.path.name}.")
+                    self._schedule_render_post_batch()
+                    break
+                else:
+                    with self._post_batch_lock:
+                        item.status = "error"
+                        item.error = msg
+                        item.status_detail = f"❌ Lỗi: {msg[:80]}"
+                    failed_list.append((item.path.name, msg))
+                    self.log(f"[Lỗi hậu kỳ hàng loạt - {item.path.name}] {msg}")
+                self._schedule_render_post_batch()
+
+            def _finish() -> None:
+                try:
+                    if not self.root.winfo_exists():
+                        return
+                except tk.TclError:
+                    return
+                self._set_post_running_ui(False)
+                self._render_post_batch_tree()
+                if last_ok_output is not None:
+                    self._post_last_output = last_ok_output
+                if self.catalog_snapshot is not None and not self._catalog_scanning:
+                    self.refresh_catalog_tab(async_scan=True)
+
+                if self.post_cancel_event.is_set():
+                    self._set_progress(0.0, f"Đã hủy (xong {done_count}/{total} kịch bản)")
+                    return
+
+                summary_msg = f"Đã ghép xong {done_count}/{total} kịch bản JSON."
+                if failed_list:
+                    err_lines = "\n".join(f"• {name}: {err}" for name, err in failed_list[:5])
+                    if len(failed_list) > 5:
+                        err_lines += f"\n... (+{len(failed_list) - 5} lỗi khác)"
+                    full_msg = f"{summary_msg}\nLỗi ({len(failed_list)}):\n{err_lines}"
+                    self._set_progress(100.0 if done_count > 0 else 0.0, summary_msg)
+                    self.notifier.notify_error(
+                        title=f"Hậu kỳ hàng loạt xong {done_count}/{total} (có {len(failed_list)} lỗi)",
+                        error_msg=err_lines,
+                        project_name=f"Batch {total} JSON",
+                        on_log=self.log,
+                    )
+                    if done_count > 0:
+                        messagebox.showwarning("Hậu kỳ hàng loạt có lỗi", full_msg)
+                    else:
+                        messagebox.showerror("Hậu kỳ hàng loạt thất bại", full_msg)
+                else:
+                    self._set_progress(100.0, summary_msg)
+                    self.notifier.notify_complete(
+                        title=f"Hậu kỳ hàng loạt hoàn tất ({done_count}/{total} JSON)",
+                        details=summary_msg,
+                        project_name=f"Batch {total} JSON",
+                        on_log=self.log,
+                    )
+                    messagebox.showinfo("Hậu kỳ hàng loạt hoàn tất", summary_msg)
+
+            try:
+                self.root.after(0, _finish)
+            except tk.TclError:
+                pass
 
         threading.Thread(target=_worker, daemon=True).start()
 
@@ -8908,6 +9715,13 @@ class H3DirectorApp:
     def _on_catalog_script_select(self, _event=None) -> None:
         selected = self._get_selected_catalog_entries()
         self._render_catalog_entry_detail(selected[0] if selected else None)
+        if hasattr(self, "btn_catalog_send_postprocess"):
+            label = (
+                f"🎬 Mở ở Hậu kỳ (Tab 5) ({len(selected)})"
+                if len(selected) > 1
+                else "🎬 Mở ở Hậu kỳ (Tab 5)"
+            )
+            self.btn_catalog_send_postprocess.configure(text=label)
 
     def _render_catalog_entry_detail(self, entry: ScriptCatalogEntry | None) -> None:
         self.catalog_selected_entry = entry
@@ -8926,6 +9740,7 @@ class H3DirectorApp:
                 self.btn_catalog_play_merged,
                 self.btn_catalog_copy_path,
                 self.btn_catalog_open_tab3,
+                self.btn_catalog_send_postprocess,
                 self.btn_catalog_send_batch,
                 self.btn_catalog_open_json,
                 self.btn_catalog_mark_pub_all,
@@ -8941,6 +9756,7 @@ class H3DirectorApp:
         self.btn_catalog_play_merged.configure(state=tk.NORMAL if has_merged else tk.DISABLED)
         self.btn_catalog_copy_path.configure(state=tk.NORMAL)
         self.btn_catalog_open_tab3.configure(state=tk.NORMAL)
+        self.btn_catalog_send_postprocess.configure(state=tk.NORMAL)
         self.btn_catalog_send_batch.configure(state=tk.NORMAL)
         self.btn_catalog_open_json.configure(state=tk.NORMAL)
         self.btn_catalog_mark_pub_all.configure(state=tk.NORMAL)
@@ -9080,6 +9896,24 @@ class H3DirectorApp:
             return
         self.load_script_file(entry.script_path)
         self.notebook.select(self.tab_shots)
+
+    def _on_catalog_send_to_postprocess(self) -> None:
+        selected = self._get_selected_catalog_entries()
+        if not selected:
+            return
+        paths = [e.script_path for e in selected if e.script_path.is_file()]
+        if not paths:
+            return
+        if self._post_running:
+            messagebox.showwarning(
+                "Đang xử lý",
+                "Tab 5 đang ghép video hậu kỳ. Vui lòng đợi hoàn tất hoặc bấm Hủy trước khi thêm kịch bản mới.",
+            )
+            return
+        added = self.open_scripts_in_postprocess_tab(paths)
+        self.log(
+            f"[Quản lý Kịch bản] Đã mở {len(paths)} kịch bản (thêm mới {added}) sang Tab 5 Hậu kỳ & Ghép Video."
+        )
 
     def _on_catalog_send_to_batch(self) -> None:
         selected = self._get_selected_catalog_entries()

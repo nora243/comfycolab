@@ -668,14 +668,17 @@ def convert_legacy_shot(s: dict[str, Any]) -> dict[str, Any]:
     if retention.endswith(suffix):
         retention = retention[: -len(suffix)]
 
-    subs = [
-        {
+    subs = []
+    for d in s.get("dialogue") or []:
+        cue: dict[str, Any] = {
             "from": d.get("start_sec", 0),
             "to": d.get("end_sec", 0),
             "vi": d.get("subtitle_vi", ""),
         }
-        for d in (s.get("dialogue") or [])
-    ]
+        en_val = str(d.get("subtitle_en", "") or "").strip()
+        if en_val:
+            cue["en"] = en_val
+        subs.append(cue)
 
     return {
         "id": s.get("shot_id", "SHOT_01"),

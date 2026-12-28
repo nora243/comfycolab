@@ -1,0 +1,472 @@
+{
+  "version": 1,
+  "platforms": [
+    "tiktok",
+    "youtube",
+    "facebook"
+  ],
+  "profiles": {
+    "tiktok": "hunterhearshort@gmail.com",
+    "youtube": "hoangson.hut@gmail.com",
+    "facebook": "giadungeur@gmail.com"
+  },
+  "pacing": {
+    "preset": "natural",
+    "delayBetweenVideosSec": [
+      180,
+      420
+    ],
+    "typingDelayMs": [
+      45,
+      130
+    ],
+    "actionDelayMs": [
+      900,
+      2600
+    ],
+    "reviewBeforePostSec": [
+      4,
+      10
+    ],
+    "longBreakEvery": 4,
+    "longBreakSec": [
+      600,
+      1200
+    ],
+    "activeWindow": {
+      "enabled": false,
+      "start": "08:00",
+      "end": "23:00"
+    }
+  },
+  "tiktokSchedule": {
+    "enabled": true,
+    "maxPerDay": 4,
+    "slots": [
+      "08:00",
+      "12:00",
+      "16:00",
+      "20:00"
+    ],
+    "startDate": null
+  },
+  "youtubeSchedule": {
+    "enabled": true,
+    "maxPerDay": 6,
+    "slots": [
+      "08:00",
+      "11:00",
+      "14:00",
+      "17:00",
+      "20:00",
+      "23:00"
+    ],
+    "startDate": null
+  },
+  "facebookSchedule": {
+    "enabled": true,
+    "maxPerDay": 6,
+    "slots": [
+      "08:00",
+      "11:00",
+      "14:00",
+      "17:00",
+      "20:00",
+      "23:00"
+    ],
+    "startDate": null
+  },
+  "defaults": {
+    "publishMode": "post",
+    "visibility": "public",
+    "allowComment": true,
+    "allowReuse": true,
+    "aiGenerated": true,
+    "discloseContent": false,
+    "waitForChecks": true,
+    "maxChecksWaitSec": 90,
+    "hashtags": [
+      "truyentamlinh",
+      "tamlinhvietnam",
+      "shorts"
+    ],
+    "youtube": {
+      "madeForKids": false,
+      "alteredContent": true,
+      "autoAddShortsTag": true,
+      "tags": [
+        "truyện tâm linh việt nam",
+        "chuyện tâm linh có thật",
+        "truyện ma dân gian",
+        "shorts việt nam"
+      ]
+    },
+    "facebook": {
+      "reel": true,
+      "pageName": "Xưởng Gấu Bông",
+      "assetId": "392477331111007"
+    }
+  },
+  "videos": [
+    {
+      "id": "ttl-01",
+      "videoPath": "E:\\Tools\\ComfyColab\\outputs\\ttl_01_doi_dep_to_ong_truoc_hien\\ttl_01_doi_dep_to_ong_truoc_hien_vietsub_full.mp4",
+      "title": "Đôi Dép Tổ Ong Trước Hiên Nhà Ngoại Đêm Mưa",
+      "description": "Bà ngoại mất tròn ba năm nhưng giữa đêm mưa hơn một giờ sáng, ngoài hiên nhà cũ vẫn vang rõ tiếng dép tổ ong ướt bước lẹp kẹp rồi đôi dép sát vách bất ngờ quay ngược ra sân cùng ba tiếng gõ song sắt quen thuộc. Lần theo vệt nước dột xuống bếp đúng khoảnh khắc cầu dao tóe lửa xanh, sáng hôm sau dưới đế đôi dép lại dính đầy vôi trắng từ trần bếp dột.",
+      "hashtags": [
+        "doideptoong",
+        "chuyentamlinh"
+      ],
+      "platforms": [
+        "tiktok",
+        "youtube",
+        "facebook"
+      ],
+      "publishMode": "post",
+      "visibility": "public",
+      "aiGenerated": true,
+      "tiktok": {},
+      "youtube": {
+        "tags": [
+          "đôi dép tổ ong trước hiên",
+          "bà ngoại che chở",
+          "truyện tâm linh gia đình",
+          "chuyện lạ đêm mưa"
+        ]
+      },
+      "facebook": {
+        "reel": true,
+        "tags": [
+          "đôi dép tổ ong trước hiên",
+          "bà ngoại che chở",
+          "truyện tâm linh gia đình",
+          "chuyện lạ đêm mưa"
+        ]
+      }
+    },
+    {
+      "id": "ttl-02",
+      "videoPath": "E:\\Tools\\ComfyColab\\outputs\\ttl_02_chiec_guong_sau_canh_tu\\ttl_02_chiec_guong_sau_canh_tu_dub_nosub.mp4",
+      "title": "Chiếc Gương Dán Giấy Báo Sau Cánh Tủ Phòng Trọ Cũ",
+      "description": "Chủ nhà dặn đừng bóc lớp giấy báo dán trên mặt gương sau cánh tủ gỗ, nhưng ngay tối mưa tò mò xé đi thì nửa đêm bản lề cứ tự cọt kẹt mở hé để lộ mặt gương mờ hơi nước lạnh giữa đêm khô. Khoảnh khắc bóng bàn tay trong gương hạ xuống trễ hơn một nhịp ngoài đời, sáng hôm sau thợ tháo lớp gỗ lót còn phát hiện khung ảnh buộc chỉ đỏ đã khô giấu kín phía sau.",
+      "hashtags": [
+        "guongcu",
+        "phongtro"
+      ],
+      "platforms": [
+        "tiktok",
+        "youtube",
+        "facebook"
+      ],
+      "publishMode": "post",
+      "visibility": "public",
+      "aiGenerated": true,
+      "tiktok": {},
+      "youtube": {
+        "tags": [
+          "chiếc gương sau cánh tủ",
+          "phòng trọ cũ",
+          "gương dán giấy báo",
+          "chuyện kinh dị việt nam"
+        ]
+      },
+      "facebook": {
+        "reel": true,
+        "tags": [
+          "chiếc gương sau cánh tủ",
+          "phòng trọ cũ",
+          "gương dán giấy báo",
+          "chuyện kinh dị việt nam"
+        ]
+      }
+    },
+    {
+      "id": "ttl-03",
+      "videoPath": "E:\\Tools\\ComfyColab\\outputs\\ttl_03_chuyen_xe_thung_lop_giua_dem\\ttl_03_chuyen_xe_thung_lop_giua_dem_dub_nosub.mp4",
+      "title": "Chiếc Lốp Xe Mới Thay Tự Xì Hơi Trước Miếu Ven Đường Đêm Mưa",
+      "description": "Chạy xe về quê giữa đêm mưa lạnh dù đã thay cặp lốp mới tinh, bánh sau bỗng lắc đảo rồi xẹp mềm ngay trước ngôi miếu mái ngói mà không hề có vết đinh hay hở van hơi. Khi chuông gió đồng tự rung gấp giữa trời lặng gió và sấm chớp vang rền phía trước, sáng hôm sau đẩy xe tới cầu mới bàng hoàng thấy cây cổ thụ bật gốc đè gãy lan can đúng giờ lẽ ra đi qua.",
+      "hashtags": [
+        "mieuvenduong",
+        "diembao"
+      ],
+      "platforms": [
+        "tiktok",
+        "youtube",
+        "facebook"
+      ],
+      "publishMode": "post",
+      "visibility": "public",
+      "aiGenerated": true,
+      "tiktok": {},
+      "youtube": {
+        "tags": [
+          "lốp xe thủng trước miếu",
+          "miếu ven đường đêm mưa",
+          "điềm báo thoát nạn",
+          "truyện tâm linh có thật"
+        ]
+      },
+      "facebook": {
+        "reel": true,
+        "tags": [
+          "lốp xe thủng trước miếu",
+          "miếu ven đường đêm mưa",
+          "điềm báo thoát nạn",
+          "truyện tâm linh có thật"
+        ]
+      }
+    },
+    {
+      "id": "ttl-04",
+      "videoPath": "E:\\Tools\\ComfyColab\\outputs\\ttl_04_chiec_quat_dong_cho_do_xua\\ttl_04_chiec_quat_dong_cho_do_xua_dub_nosub.mp4",
+      "title": "Chiếc Quạt Đồng Cổ Mua Ở Chợ Đồ Xưa Rút Phích Vẫn Quay",
+      "description": "Mua rẻ chiếc quạt đồng cổ dưới mái bạt chợ đồ xưa, đêm đầu tiên giữa phòng khách bỗng phả gió lạnh khi lồng sắt tự quay đều dù phích cắm vẫn cuộn gọn trên bàn không nối ổ điện nào. Cổ quạt kẽo kẹt khóa thẳng vào chiếc tủ gỗ gụ làm công tắc tự nảy và văng ra mảnh giấy vàng kẹp tấm ảnh đen trắng cũ, tới sáng mang trả thì gian sạp ngoài chợ đã trống trơn.",
+      "hashtags": [
+        "quatdongco",
+        "chodoxua"
+      ],
+      "platforms": [
+        "tiktok",
+        "youtube",
+        "facebook"
+      ],
+      "publishMode": "post",
+      "visibility": "public",
+      "aiGenerated": true,
+      "tiktok": {},
+      "youtube": {
+        "tags": [
+          "chiếc quạt đồng cổ",
+          "chợ đồ xưa",
+          "đồ cũ kỳ bí",
+          "chuyện tâm linh việt nam"
+        ]
+      },
+      "facebook": {
+        "reel": true,
+        "tags": [
+          "chiếc quạt đồng cổ",
+          "chợ đồ xưa",
+          "đồ cũ kỳ bí",
+          "chuyện tâm linh việt nam"
+        ]
+      }
+    },
+    {
+      "id": "ttl-05",
+      "videoPath": "E:\\Tools\\ComfyColab\\outputs\\ttl_05_tieng_quet_la_tre_ngoai_san\\ttl_05_tieng_quet_la_tre_ngoai_san_merged.mp4",
+      "title": "Tiếng Quét Lá Tre Ngoài Ngõ Lúc Gần Sáng Của Người Đã Khuất",
+      "description": "Ông Tư hàng xóm đã mất gần một năm nhưng sáng mưa sương mù ngoài cổng vẫn vang đều nhịp chổi rễ cau quét lá tre quen thuộc hồi bốn giờ sáng của ông. Lần theo tiếng chổi tới khúc ngoặt vắng tanh nơi đống lá ướt xếp vòng cung chắn ngang bánh xe, gạt nhẹ lớp lá xuống mới sững sờ lộ ra hố cống sập sâu hoắm ngay giữa ngõ làng.",
+      "hashtags": [
+        "quetlatre",
+        "chuyenque"
+      ],
+      "platforms": [
+        "tiktok",
+        "youtube",
+        "facebook"
+      ],
+      "publishMode": "post",
+      "visibility": "public",
+      "aiGenerated": true,
+      "tiktok": {},
+      "youtube": {
+        "tags": [
+          "tiếng quét lá tre ngoài ngõ",
+          "tình làng nghĩa xóm",
+          "được người khuất che chở",
+          "truyện tâm linh làng quê"
+        ]
+      },
+      "facebook": {
+        "reel": true,
+        "tags": [
+          "tiếng quét lá tre ngoài ngõ",
+          "tình làng nghĩa xóm",
+          "được người khuất che chở",
+          "truyện tâm linh làng quê"
+        ]
+      }
+    },
+    {
+      "id": "ttl-06",
+      "videoPath": "E:\\Tools\\ComfyColab\\outputs\\ttl_06_cuoc_xe_hem_cut_cuoi_pho\\ttl_06_cuoc_xe_hem_cut_cuoi_pho_dub_nosub.mp4",
+      "title": "Cuốc Xe Khuya Vào Con Hẻm Cụt Cuối Phố Không Một Bóng Người",
+      "description": "Chở vị khách im lặng với tay áo ướt lạnh suốt chặng đường khuya, vừa rẽ vào hẻm cụt yên sau bỗng nhẹ hẫng và mặt gương chiếu hậu chỉ còn mờ hơi ẩm không bóng người. Đèn hẻm tắt phụt để lại tờ tiền cũ gấp tư ướt sũng lạnh ngắt trên yên sau, còn sáng hôm sau quay lại đúng chỗ dừng xe lộ ra chiếc am nhỏ rêu bám sát gốc cột điện.",
+      "hashtags": [
+        "cuocxekhuya",
+        "hemcut"
+      ],
+      "platforms": [
+        "tiktok",
+        "youtube",
+        "facebook"
+      ],
+      "publishMode": "post",
+      "visibility": "public",
+      "aiGenerated": true,
+      "tiktok": {},
+      "youtube": {
+        "tags": [
+          "cuốc xe khuya hẻm cụt",
+          "chuyện tài xế chạy đêm",
+          "ngôi am cuối hẻm",
+          "truyện tâm linh phố thị"
+        ]
+      },
+      "facebook": {
+        "reel": true,
+        "tags": [
+          "cuốc xe khuya hẻm cụt",
+          "chuyện tài xế chạy đêm",
+          "ngôi am cuối hẻm",
+          "truyện tâm linh phố thị"
+        ]
+      }
+    },
+    {
+      "id": "ttl-07",
+      "videoPath": "E:\\Tools\\ComfyColab\\outputs\\ttl_07_mam_com_cung_ram_doi_dua_lech\\ttl_07_mam_com_cung_ram_doi_dua_lech_dub_nosub.mp4",
+      "title": "Mâm Cơm Cúng Rằm Và Đôi Đũa Gỗ Mun Của Ông Ngoại Tự Lệch",
+      "description": "Đêm rằm thắp nhang mời ông ngoại về ăn cơm, quá nửa đêm gian giữa vang tiếng kéo ghế rất khẽ và một chiếc đũa gỗ mun đã xê dịch chĩa thẳng vào góc tủ gỗ gụ cũ. Làn khói nhang rủ sát mặt đất trườn thẳng vào ngăn đáy vừa tự trượt hé mở, để lộ gói vải bọc cuốn sổ bìa đỏ cùng xấp giấy tờ gia đình thất lạc nhiều năm.",
+      "hashtags": [
+        "mamcomcungram",
+        "doidualech"
+      ],
+      "platforms": [
+        "tiktok",
+        "youtube",
+        "facebook"
+      ],
+      "publishMode": "post",
+      "visibility": "public",
+      "aiGenerated": true,
+      "tiktok": {},
+      "youtube": {
+        "tags": [
+          "mâm cơm cúng rằm",
+          "đôi đũa gỗ mun bị lệch",
+          "ông ngoại chỉ đường",
+          "truyện tâm linh cảm động"
+        ]
+      },
+      "facebook": {
+        "reel": true,
+        "tags": [
+          "mâm cơm cúng rằm",
+          "đôi đũa gỗ mun bị lệch",
+          "ông ngoại chỉ đường",
+          "truyện tâm linh cảm động"
+        ]
+      }
+    },
+    {
+      "id": "ttl-08",
+      "videoPath": "E:\\Tools\\ComfyColab\\outputs\\ttl_08_con_do_ngang_chieu_suong_mien_tay\\ttl_08_con_do_ngang_chieu_suong_mien_tay_dub_nosub.mp4",
+      "title": "Con Đò Ngang Cuối Chiều Sương Miền Tây Tự Tuột Nút Dây",
+      "description": "Dù đã tự tay buộc chặt hai nút dây thừng dừa khi trời lặng gió, đêm sương ngoài bến vẫn vang tiếng nước vỗ nặng trịch và con đò gỗ tự tuột dây trôi xa vào màn sương đặc quánh. Lúc chèo gấp kéo mũi xuồng nặng trĩu áp sát bờ, sáng hôm sau mặt gỗ ướt còn in nguyên hai dấu chân bùn nhỏ bước thẳng từ mép nước đen lên tận bờ.",
+      "hashtags": [
+        "condongang",
+        "mientay"
+      ],
+      "platforms": [
+        "tiktok",
+        "youtube",
+        "facebook"
+      ],
+      "publishMode": "post",
+      "visibility": "public",
+      "aiGenerated": true,
+      "tiktok": {},
+      "youtube": {
+        "tags": [
+          "con đò ngang miền tây",
+          "bến đò chiều sương",
+          "truyện tâm linh sông nước",
+          "chuyện lạ miền tây"
+        ]
+      },
+      "facebook": {
+        "reel": true,
+        "tags": [
+          "con đò ngang miền tây",
+          "bến đò chiều sương",
+          "truyện tâm linh sông nước",
+          "chuyện lạ miền tây"
+        ]
+      }
+    },
+    {
+      "id": "ttl-09",
+      "videoPath": "E:\\Tools\\ComfyColab\\outputs\\ttl_09_dong_ho_het_pin_reo_giua_dem\\ttl_09_dong_ho_het_pin_reo_giua_dem_dub_nosub.mp4",
+      "title": "Chiếc Đồng Hồ Hết Pin Của Mẹ Bỗng Đổ Chuông Đúng 4 Giờ Sáng",
+      "description": "Kỷ vật đồng hồ của mẹ đã tháo sạch pin cất nửa năm nhưng vẫn đổ chuông sắt vang rền đúng bốn giờ sáng cùng mùi hăng cay nồng trôi dọc hành lang từ gian bếp tối. Không dám bật công tắc điện mà chỉ rọi đèn pin hạ thấp bước vào, van đồng bình ga đang hở xì mạnh được khóa chặt kịp thời trước khi hai kim đồng hồ lại đứng im đúng mốc giờ năm nào.",
+      "hashtags": [
+        "donghohetpin",
+        "kyvatcuame"
+      ],
+      "platforms": [
+        "tiktok",
+        "youtube",
+        "facebook"
+      ],
+      "publishMode": "post",
+      "visibility": "public",
+      "aiGenerated": true,
+      "tiktok": {},
+      "youtube": {
+        "tags": [
+          "đồng hồ hết pin reo giữa đêm",
+          "kỷ vật của mẹ",
+          "báo hiệu rò rỉ ga",
+          "truyện tâm linh cảm động"
+        ]
+      },
+      "facebook": {
+        "reel": true,
+        "tags": [
+          "đồng hồ hết pin reo giữa đêm",
+          "kỷ vật của mẹ",
+          "báo hiệu rò rỉ ga",
+          "truyện tâm linh cảm động"
+        ]
+      }
+    },
+    {
+      "id": "ttl-10",
+      "videoPath": "E:\\Tools\\ComfyColab\\outputs\\ttl_10_tiem_chup_anh_the_pho_cu\\ttl_10_tiem_chup_anh_the_pho_cu_dub_nosub.mp4",
+      "title": "Tiệm Chụp Ảnh Thẻ Cuối Con Phố Cũ Đêm Mưa",
+      "description": "Ghé gấp tiệm chụp ảnh thẻ sáng đèn cuối phố cổ giữa đêm mưa lạnh ngắt, tấm rèm nhung đỏ tự phồng lên dù kín gió và máy in bỗng chạy rẹt đẩy ra tấm ảnh nóng khi đèn flash tự lóe chói. Rút ảnh khỏi phong bì lộ rõ bóng áo trắng đứng sát sau vai trên nền phông xanh, còn sáng hôm sau quay lại thì cửa xếp sắt gỉ đã khóa kín bụi phủ từ nhiều năm.",
+      "hashtags": [
+        "tiemchupanh",
+        "phocodemmua"
+      ],
+      "platforms": [
+        "tiktok",
+        "youtube",
+        "facebook"
+      ],
+      "publishMode": "post",
+      "visibility": "public",
+      "aiGenerated": true,
+      "tiktok": {},
+      "youtube": {
+        "tags": [
+          "tiệm chụp ảnh thẻ phố cũ",
+          "bóng trắng trong ảnh thẻ",
+          "chuyện lạ đêm mưa",
+          "truyện tâm linh phố cổ"
+        ]
+      },
+      "facebook": {
+        "reel": true,
+        "tags": [
+          "tiệm chụp ảnh thẻ phố cũ",
+          "bóng trắng trong ảnh thẻ",
+          "chuyện lạ đêm mưa",
+          "truyện tâm linh phố cổ"
+        ]
+      }
+    }
+  ]
+}

@@ -88,6 +88,109 @@ class TtsDubConfig:
     sfx_duck_level: float = 0.42  # H3 SFX/ambient gain during speech (0.0 .. 1.0; 0.0 = mute H3 speech)
     bgm_duck_level: float = 0.40  # BGM multiplier during speech (0.1 .. 1.0)
     skip_sfx_captions: bool = True  # Skip "(RẦM!! 💥)" captions and strip emojis
+    merge_shot_cues: bool = True  # Merge consecutive cues in same shot/speaker for seamless breath & prosody
+
+
+_TRAILING_PUNCT = (".", "!", "?", ",", ";", ":", "…")
+
+
+def _join_vietnamese_clauses(prev_text: str, next_text: str) -> str:
+    """Join two consecutive Vietnamese caption clauses smoothly for single-pass TTS synthesis."""
+    a = str(prev_text or "").strip()
+    b = str(next_text or "").strip()
+    if not a:
+        return b
+    if not b:
+        return a
+    if a.endswith(_TRAILING_PUNCT):
+        return f"{a} {b}"
+    # Lowercase continuation means the caption broke mid-sentence
+    if b[0].islower():
+        return f"{a} {b}"
+    return f"{a}. {b}"
+
+
+def group_speakable_cues(
+    entries: list[Any],
+    *,
+    skip_sfx_captions: bool = True,
+    merge_shot_cues: bool = True,
+    max_gap_sec: float = 0.85,
+    max_merged_chars: int = 240,
+) -> list[tuple[float, float, str, bool]]:
+    """Convert subtitle entries into speakable TTS groups, merging same-shot/speaker cues seamlessly.
+
+    Returns:
+        List of `(start_sec, end_sec, text, is_pv)` tuples.
+    """
+    ordered = sorted(entries, key=lambda e: (float(e.start_sec), float(e.end_sec)))
+    if not merge_shot_cues:
+        out_single: list[tuple[float, float, str, bool]] = []
+        for ent in ordered:
+            raw_text = getattr(ent, "text", "")
+            is_pv = is_pv_speaker_caption(raw_text)
+            cleaned = clean_caption_for_tts(raw_text, skip_sfx_captions=skip_sfx_captions)
+            if not cleaned:
+                continue
+            out_single.append(
+                (max(0.0, float(ent.start_sec)), max(0.0, float(ent.end_sec)), cleaned, is_pv)
+            )
+        return out_single
+
+    groups: list[tuple[float, float, str, bool]] = []
+    cur_start = 0.0
+    cur_end = 0.0
+    cur_text = ""
+    cur_is_pv = False
+    cur_shot_id = ""
+    has_cur = False
+
+    def _flush() -> None:
+        nonlocal has_cur
+        if has_cur and cur_text:
+            groups.append((cur_start, cur_end, cur_text, cur_is_pv))
+        has_cur = False
+
+    for ent in ordered:
+        raw_text = getattr(ent, "text", "")
+        is_pv = is_pv_speaker_caption(raw_text)
+        cleaned = clean_caption_for_tts(raw_text, skip_sfx_captions=skip_sfx_captions)
+        if not cleaned:
+            # Always break group across pure SFX captions so SFX plays in full silence
+            _flush()
+            continue
+
+        st = max(0.0, float(ent.start_sec))
+        en = max(st, float(ent.end_sec))
+        sid = str(getattr(ent, "shot_id", "") or "").strip()
+
+        can_merge = False
+        if has_cur and is_pv == cur_is_pv:
+            gap = st - cur_end
+            if sid and cur_shot_id:
+                same_scope = sid == cur_shot_id and gap <= max_gap_sec
+            elif not sid and not cur_shot_id:
+                same_scope = gap <= 0.45 and (en - cur_start) <= 9.5
+            else:
+                same_scope = False
+            if same_scope:
+                candidate = _join_vietnamese_clauses(cur_text, cleaned)
+                if len(candidate) <= max_merged_chars:
+                    cur_end = max(cur_end, en)
+                    cur_text = candidate
+                    can_merge = True
+
+        if not can_merge:
+            _flush()
+            cur_start = st
+            cur_end = en
+            cur_text = cleaned
+            cur_is_pv = is_pv
+            cur_shot_id = sid
+            has_cur = True
+
+    _flush()
+    return groups
 
 
 _VIENEU_LOCK = threading.Lock()
@@ -171,7 +274,7 @@ def _trim_silence(
     audio: np.ndarray,
     sample_rate: int,
     threshold: float = 0.008,
-    pad_sec: float = 0.03,
+    pad_sec: float = 0.04,
 ) -> np.ndarray:
     """Trim leading and trailing silence while keeping a tiny natural pad."""
     if audio.size == 0:
@@ -363,7 +466,12 @@ def _synth_vieneu_mono(
     """Synthesize Vietnamese speech via local VieNeu-TTS v3 Turbo into 1D float32 mono."""
     tts = _get_vieneu_instance(on_status=on_status)
     ref_p = pathlib.Path(ref_audio_path.strip()) if ref_audio_path.strip() else None
-    kwargs: dict[str, Any] = {"text": text, "denoise": True, "apply_watermark": False}
+    kwargs: dict[str, Any] = {
+        "text": text,
+        "denoise": True,
+        "apply_watermark": False,
+        "batch_size": 1,
+    }
     if ref_p and ref_p.is_file():
         kwargs["ref_audio"] = str(ref_p)
     else:
@@ -461,17 +569,12 @@ def synthesize_srt_voice_track(
     if not config.enabled or total_samples <= 0 or not entries:
         return voice_buf, speech_mask, 0, ""
 
-    # Prepare speakable cues sorted by start time: (start_sec, end_sec, cleaned_text, is_pv)
-    speakable: list[tuple[float, float, str, bool]] = []
-    for ent in sorted(entries, key=lambda e: (float(e.start_sec), float(e.end_sec))):
-        raw_text = getattr(ent, "text", "")
-        is_pv = is_pv_speaker_caption(raw_text)
-        cleaned = clean_caption_for_tts(
-            raw_text, skip_sfx_captions=config.skip_sfx_captions
-        )
-        if not cleaned:
-            continue
-        speakable.append((max(0.0, float(ent.start_sec)), max(0.0, float(ent.end_sec)), cleaned, is_pv))
+    # Prepare speakable cues grouped seamlessly per shot/speaker (breaking across SFX captions)
+    speakable = group_speakable_cues(
+        entries,
+        skip_sfx_captions=config.skip_sfx_captions,
+        merge_shot_cues=config.merge_shot_cues,
+    )
 
     if not speakable:
         return voice_buf, speech_mask, 0, "không có dòng thoại cần đọc"
@@ -532,7 +635,7 @@ def synthesize_srt_voice_track(
         s0 = int(round(start_sec * sample_rate))
         if s0 >= total_samples:
             continue
-        hard_limit_samples = max(1, int(round((min(total_sec, next_start - 0.06) - start_sec) * sample_rate)))
+        hard_limit_samples = max(1, int(round((min(total_sec, next_start - 0.08) - start_sec) * sample_rate)))
         max_avail = min(total_samples - s0, hard_limit_samples)
         if mono.size > max_avail:
             mono = mono[:max_avail].copy()

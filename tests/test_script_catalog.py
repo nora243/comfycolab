@@ -18,8 +18,10 @@ from h3_director.app import (
 )
 from h3_director.script_catalog import (
     build_multi_platform_publish_json,
+    extract_episode_number,
     filter_catalog_entries,
     scan_scripts_catalog,
+    sort_catalog_entries,
     update_publish_status,
 )
 
@@ -161,6 +163,77 @@ class ScriptCatalogScannerTests(unittest.TestCase):
             search_gap = filter_catalog_entries(snap.entries, search_query="gap")
             self.assertEqual([e.project_id for e in search_gap], ["b_02"])
 
+    def test_sort_episodes_descending_within_each_folder(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            scripts_dir = root / "kich-ban"
+            outputs_dir = root / "outputs"
+
+            # Leading prefix + number (check numeric order 12 > 10 > 2 > 1) + non-numbered file
+            for fname, pid, title in [
+                ("nq_01_intro.json", "nq_01", "Nội Quy - Tập 01"),
+                ("nq_02_bai_tap_5_phut.json", "nq_02", "Nội Quy - Tập 02"),
+                ("nq_10_mid.json", "nq_10", "Nội Quy - Tập 10"),
+                ("nq_12_latest.json", "nq_12", "Nội Quy - Tập 12"),
+                ("notes_misc.json", "nq_misc", "90 Ngày Không Đánh Số"),
+            ]:
+                _write_json(scripts_dir / "TOPIC_A" / fname, _make_script(pid, title, ["S1"]))
+
+            # Explicit tap/ep tags anywhere in stem
+            for fname, pid, title in [
+                ("gate_keeper_tap_1_canh_1-5.json", "gk_1", "Gate Keeper"),
+                ("gate_keeper_tap_3_canh_1-5.json", "gk_3", "Gate Keeper"),
+                ("gate_keeper_tap_10_canh_1-5.json", "gk_10", "Gate Keeper"),
+            ]:
+                _write_json(scripts_dir / "TOPIC_B" / fname, _make_script(pid, title, ["S1"]))
+
+            # Verify helper edge cases directly
+            self.assertEqual(extract_episode_number(pathlib.Path("nq_02_bai_tap_5_phut.json")), 2)
+            self.assertEqual(extract_episode_number(pathlib.Path("giot_nuoc_tran_ly_ep01.json")), 1)
+            self.assertEqual(extract_episode_number(pathlib.Path("chon_lua_01_bua_toi.json")), 1)
+            self.assertEqual(
+                extract_episode_number(pathlib.Path("custom_story.json"), "Chuyện Đêm - Tập 07: Mở đầu"),
+                7,
+            )
+            self.assertIsNone(
+                extract_episode_number(pathlib.Path("custom_story.json"), "10 Cái Bẫy Thiết Kế")
+            )
+
+            snap = scan_scripts_catalog(scripts_dir, outputs_dir)
+            self.assertEqual(
+                [e.script_path.name for e in snap.entries],
+                [
+                    "nq_12_latest.json",
+                    "nq_10_mid.json",
+                    "nq_02_bai_tap_5_phut.json",
+                    "nq_01_intro.json",
+                    "notes_misc.json",
+                    "gate_keeper_tap_10_canh_1-5.json",
+                    "gate_keeper_tap_3_canh_1-5.json",
+                    "gate_keeper_tap_1_canh_1-5.json",
+                ],
+            )
+            # Confirm folders stay ascending (TOPIC_A before TOPIC_B)
+            self.assertEqual(
+                [e.folder_rel for e in snap.entries],
+                ["TOPIC_A"] * 5 + ["TOPIC_B"] * 3,
+            )
+            # Ascending mode also works cleanly
+            asc = sort_catalog_entries(
+                filter_catalog_entries(snap.entries, folder_rel="TOPIC_A"),
+                descending=False,
+            )
+            self.assertEqual(
+                [e.script_path.name for e in asc],
+                [
+                    "nq_01_intro.json",
+                    "nq_02_bai_tap_5_phut.json",
+                    "nq_10_mid.json",
+                    "nq_12_latest.json",
+                    "notes_misc.json",
+                ],
+            )
+
 
 class ScriptCatalogGuiTests(unittest.TestCase):
     def test_tab7_folder_filter_shot_breakdown_reveal_and_send_to_batch(self) -> None:
@@ -278,6 +351,47 @@ class ScriptCatalogGuiTests(unittest.TestCase):
                 vc_entry = next(e for e in snap2.entries if e.project_id == "vc_01")
                 self.assertEqual(vc_entry.publish.state_key, "queued")
                 self.assertIn("exported_test.json", vc_entry.publish.queued_files)
+            finally:
+                with mock.patch.object(messagebox, "showinfo"):
+                    tk_root.destroy()
+
+    def test_tab7_displays_episodes_descending(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            scripts_dir = root / "kich-ban"
+            outputs_dir = root / "outputs"
+
+            for fname, pid, title in [
+                ("nq_01_first.json", "nq_01", "Nội Quy Sinh Tồn - Tập 01"),
+                ("nq_02_second.json", "nq_02", "Nội Quy Sinh Tồn - Tập 02"),
+                ("nq_10_tenth.json", "nq_10", "Nội Quy Sinh Tồn - Tập 10"),
+            ]:
+                _write_json(
+                    scripts_dir / "NOI_QUY_SINH_TON" / fname,
+                    _make_script(pid, title, ["S1"]),
+                )
+
+            tk_root = tk.Tk()
+            tk_root.withdraw()
+            try:
+                with mock.patch("h3_director.app.PROJECT_ROOT", root):
+                    app = H3DirectorApp(tk_root, auto_load=False)
+                app.outputs_dir = outputs_dir
+                app.catalog_root = scripts_dir
+                app.var_catalog_root.set(str(scripts_dir))
+
+                app.refresh_catalog_tab(async_scan=False)
+                app.tree_catalog_folders.selection_set("dir::NOI_QUY_SINH_TON")
+                app._on_catalog_folder_select()
+
+                row_files = [
+                    app.tree_catalog_scripts.item(iid, "values")[0]
+                    for iid in app.tree_catalog_scripts.get_children()
+                ]
+                self.assertEqual(
+                    row_files,
+                    ["nq_10_tenth.json", "nq_02_second.json", "nq_01_first.json"],
+                )
             finally:
                 with mock.patch.object(messagebox, "showinfo"):
                     tk_root.destroy()

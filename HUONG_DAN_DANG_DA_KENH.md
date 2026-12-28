@@ -84,7 +84,7 @@ Một file JSON chuẩn gồm 6 khối chính:
       "id": "tap-01",
       "videoPath": "C:\\Users\\hoang\\Videos\\Phim ngắn\\tap-01.mp4",
       "title": "Tập 1: Tiêu đề video ngắn gọn",
-      "description": "Mô tả hấp dẫn kêu gọi người xem bình luận bên dưới!",
+      "description": "Mô tả hấp dẫn, có hook mạnh để thu hút người xem",
       "hashtags": ["doithuong", "giaitri"],
       "platforms": ["tiktok", "youtube", "facebook"],
       "publishMode": "post",
@@ -213,9 +213,9 @@ Mỗi file JSON chứa từ **1 đến 500 video**.
 |---|---|---|---|
 | `id` | Nên có | `string` | Mã định danh duy nhất (chữ không dấu, số, `_` hoặc `-`, tối đa 80 ký tự). Nếu bỏ trống sẽ tự đặt `video-001`, `video-002`… |
 | `videoPath` | **Có** | `string` | Đường dẫn tuyệt đối hoặc tương đối đến file video (`.mp4`, `.mov`, `.mkv`, `.webm`, `.m4v`, `.avi`, `.wmv`, `.mpg`, `.mpeg`). *(Cũng chấp nhận tên trường `path` hoặc `file`).* |
-| `title` | Nên có | `string` | Tiêu đề hiển thị trong hàng đợi và làm **Tiêu đề YouTube Shorts** (tối đa 100 ký tự trên YouTube). Nếu bỏ trống sẽ lấy tên file. |
-| `description` | Nên có | `string` | Mô tả bài đăng (tối đa 4.000 ký tự gồm hashtag trên TikTok, 5.000 ký tự trên YouTube). *(Cũng chấp nhận `caption`).* |
-| `hashtags` | Không | `string[]` | Hashtag riêng của video, sẽ tự gộp với `defaults.hashtags` (và tự bỏ trùng nếu đã xuất hiện trong `description`). Đặt `inheritDefaultHashtags: false` nếu không muốn gộp hashtag mặc định. |
+| `title` | Nên có | `string` | Tiêu đề hiển thị trong hàng đợi và làm **Tiêu đề YouTube Shorts** (tối đa 100 ký tự trên YouTube). Nếu bỏ trống sẽ lấy tên file. Không ghi số tập. |
+| `description` | Nên có | `string` | Mô tả bài đăng (tối đa 4.000 ký tự gồm hashtag trên TikTok, 5.000 ký tự trên YouTube). Mô tả hấp dẫn về video, không kêu gọi hành động. *(Cũng chấp nhận `caption`).* |
+| `hashtags` | Không | `string[]` | Hashtag riêng của video, sẽ tự gộp với `defaults.hashtags` (và tự bỏ trùng nếu đã xuất hiện trong `description`). Đặt `inheritDefaultHashtags: false` nếu không muốn gộp hashtag mặc định. Tối đa 5 hashtags |
 | `platforms` | Không | `string[]` | Ghi đè danh sách kênh riêng cho video này (ví dụ video này chỉ đăng `["tiktok", "facebook"]`). |
 | `publishMode` | Không | `string` | Ghi đè chế độ đăng riêng (`post`, `draft`, `schedule`, `dry_run`). |
 | `scheduleAt` | Khi hẹn giờ thủ công | `string \| null` | Hẹn giờ cố định riêng cho video theo dạng `"YYYY-MM-DD HH:mm"` (ví dụ `"2026-12-20 19:30"`) hoặc ISO 8601. Khi không bật auto-schedule mà dùng `publishMode: "schedule"` thì trường này bắt buộc. |
