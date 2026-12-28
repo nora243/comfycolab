@@ -16,6 +16,7 @@ assets/*.mkv
 assets/*.webm
 
 kich-ban/
+DangDaKenh/
 
 # Python & IDE
 __pycache__/
