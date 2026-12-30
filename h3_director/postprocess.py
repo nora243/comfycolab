@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import dataclasses
 import gc
+import io
 import json
+import math
 import pathlib
 import random
 import re
@@ -951,6 +953,167 @@ def list_bgm_mood_folders(bgm_root: pathlib.Path) -> list[tuple[str, pathlib.Pat
     return items
 
 
+@dataclasses.dataclass
+class OutroConfig:
+    """Configuration for end-of-video fade-to-black with outro SFX (e.g. audience laugh)."""
+
+    enabled: bool = False
+    source_path: str = ""  # Single audio file OR folder (e.g. sfx_outro/ or sfx_outro/01_khan_gia_cuoi_o)
+    volume: float = 0.90  # Nominal outro SFX gain (0.0 .. 1.5)
+    fade_to_black_sec: float = 1.8  # Duration at end of main video fading smoothly to black
+    extend_black_tail: bool = True  # Append pure black frames if outro audio outlasts fade_to_black_sec
+    max_outro_sec: float = 6.0  # Safety cap on outro clip length
+
+
+def list_outro_sfx_presets(outro_root: pathlib.Path) -> list[tuple[str, pathlib.Path]]:
+    """Return random pool, category folders, and individual files from `sfx_outro/` for UI dropdowns."""
+    items: list[tuple[str, pathlib.Path]] = []
+    if not outro_root.is_dir():
+        return items
+    all_files = sorted(
+        p for p in outro_root.rglob("*") if p.is_file() and p.suffix.lower() in BGM_AUDIO_EXTS
+    )
+    if not all_files:
+        return items
+    items.append((f"🎲 Ngẫu nhiên toàn bộ kho ({len(all_files)} hiệu ứng)", outro_root))
+    for sub in sorted(outro_root.iterdir()):
+        if not sub.is_dir():
+            continue
+        count = sum(1 for p in sub.iterdir() if p.is_file() and p.suffix.lower() in BGM_AUDIO_EXTS)
+        if count > 0:
+            items.append((f"📁 {sub.name} ({count} hiệu ứng)", sub))
+    for f in all_files:
+        try:
+            rel = f.relative_to(outro_root).as_posix()
+        except ValueError:
+            rel = f.name
+        items.append((f"🔊 {rel}", f))
+    return items
+
+
+def pick_outro_track(
+    source_path: str | pathlib.Path,
+    used_tracks: set[pathlib.Path] | None = None,
+) -> pathlib.Path | None:
+    """Resolve one outro SFX file from a file path or folder (avoiding repeats across batch)."""
+    raw = str(source_path or "").strip()
+    if not raw:
+        return None
+    p = pathlib.Path(raw)
+    if p.is_file() and p.suffix.lower() in BGM_AUDIO_EXTS:
+        return p
+    if not p.is_dir():
+        return None
+    candidates = sorted(
+        f for f in p.rglob("*") if f.is_file() and f.suffix.lower() in BGM_AUDIO_EXTS
+    )
+    if not candidates:
+        return None
+    pool = [c for c in candidates if used_tracks is None or c.resolve() not in used_tracks]
+    if not pool:
+        if used_tracks is not None:
+            used_tracks.clear()
+        pool = candidates
+    chosen = random.choice(pool)
+    if used_tracks is not None:
+        used_tracks.add(chosen.resolve())
+    return chosen
+
+
+def load_outro_buffer(
+    outro_path: pathlib.Path,
+    sample_rate: int = 48000,
+    max_sec: float = 6.0,
+) -> np.ndarray:
+    """Decode an outro SFX file via PyAV to stereo (2, N) float32 with clean RMS balance and fades."""
+    if av is None or not outro_path.is_file():
+        return np.zeros((2, 0), dtype=np.float32)
+
+    chunks: list[np.ndarray] = []
+    resamp = av.AudioResampler(format="fltp", layout="stereo", rate=sample_rate)
+    with av.open(str(outro_path)) as ic:
+        if not ic.streams.audio:
+            return np.zeros((2, 0), dtype=np.float32)
+        ia = ic.streams.audio[0]
+        for af in ic.decode(ia):
+            for rf in resamp.resample(af):
+                arr = rf.to_ndarray()
+                if arr.shape[0] == 1:
+                    arr = np.repeat(arr, 2, axis=0)
+                chunks.append(arr[:2].astype(np.float32, copy=False))
+        for rf in resamp.resample(None):
+            arr = rf.to_ndarray()
+            if arr.shape[0] == 1:
+                arr = np.repeat(arr, 2, axis=0)
+            chunks.append(arr[:2].astype(np.float32, copy=False))
+
+    if not chunks:
+        return np.zeros((2, 0), dtype=np.float32)
+
+    out = np.concatenate(chunks, axis=1)
+    max_samples = int(round(max(0.5, float(max_sec or 6.0)) * sample_rate))
+    if out.shape[1] > max_samples:
+        out = out[:, :max_samples].copy()
+
+    if out.shape[1] <= 0:
+        return out
+
+    mag = np.max(np.abs(out), axis=0)
+    active = out[:, mag > 0.008]
+    ref = active if active.shape[1] >= 512 else out
+    rms = float(np.sqrt(np.mean(np.square(ref, dtype=np.float64))))
+    if rms > 1e-5:
+        out = out * np.float32(min(0.20 / rms, 3.0))
+
+    peak = float(np.max(np.abs(out)))
+    if peak > 0.92:
+        out = out * np.float32(0.92 / peak)
+
+    out = apply_audio_fade_envelope(out, sample_rate, fade_in_sec=0.04, fade_out_sec=0.30)
+    return out
+
+
+def encode_wav_bytes(stereo_buf: np.ndarray, sample_rate: int = 48000) -> bytes:
+    """Encode a (2, N) or (N,) float32 audio buffer to in-memory 16-bit PCM WAV bytes."""
+    arr = np.asarray(stereo_buf, dtype=np.float32)
+    if arr.ndim == 1:
+        arr = np.vstack([arr, arr])
+    elif arr.shape[0] == 1:
+        arr = np.repeat(arr, 2, axis=0)
+    else:
+        arr = arr[:2]
+    pcm16 = (np.clip(arr, -1.0, 1.0).T * 32767.0).astype("<i2")
+    bio = io.BytesIO()
+    with wave.open(bio, "wb") as wf:
+        wf.setnchannels(2)
+        wf.setsampwidth(2)
+        wf.setframerate(int(sample_rate))
+        wf.writeframes(pcm16.tobytes())
+    return bio.getvalue()
+
+
+def count_video_frames_fast(video_path: pathlib.Path) -> int:
+    """Return video frame count quickly using stream metadata or demuxed packet count."""
+    path = pathlib.Path(video_path)
+    if av is not None and path.is_file():
+        try:
+            with av.open(str(path)) as ic:
+                if ic.streams.video:
+                    vs = ic.streams.video[0]
+                    if vs.frames and int(vs.frames) > 0:
+                        return int(vs.frames)
+                    cnt = 0
+                    for pkt in ic.demux(vs):
+                        if pkt.dts is not None or pkt.pts is not None:
+                            cnt += 1
+                    if cnt > 0:
+                        return cnt
+        except Exception:
+            pass
+    info = probe_video_info(path)
+    return max(1, int(round(float(info["duration"]) * max(1.0, float(info["fps"])))))
+
+
 def pick_bgm_track(
     source_path: str | pathlib.Path,
     used_tracks: set[pathlib.Path] | None = None,
@@ -1309,6 +1472,8 @@ def assemble_video_with_subtitles(
     tts_config: TtsDubConfig | None = None,
     bgm_config: BgmConfig | None = None,
     bgm_used_tracks: set[pathlib.Path] | None = None,
+    outro_config: OutroConfig | None = None,
+    outro_used_tracks: set[pathlib.Path] | None = None,
     tts_cache_dir: pathlib.Path | None = None,
     target_fps: int = 24,
     crf: int = 18,
@@ -1335,10 +1500,37 @@ def assemble_video_with_subtitles(
     use_tts = bool(tts_config and tts_config.enabled)
     use_bgm = bool(bgm_config and bgm_config.enabled and str(bgm_config.source_path or "").strip())
     use_3bus = use_tts or use_bgm
-    has_any_audio = any(bool(info["has_audio"]) for info in infos) or use_3bus
+    use_outro = bool(outro_config and outro_config.enabled)
+    use_buffered_audio = use_3bus or use_outro
+    has_any_audio = any(bool(info["has_audio"]) for info in infos) or use_buffered_audio
     total_est_frames = max(
         1, sum(max(1, int(round(float(info["duration"]) * fps))) for info in infos)
     )
+    target_audio_rate = 48000
+    outro_buf: np.ndarray | None = None
+    outro_chosen_name = ""
+    outro_fade_sec = 0.0
+    outro_fade_frames = 0
+    outro_fade_start_frame = 0
+    exact_main_frames = 0
+    if use_outro and outro_config is not None:
+        outro_fade_sec = max(0.0, float(outro_config.fade_to_black_sec or 0.0))
+        exact_main_frames = sum(count_video_frames_fast(c.video_path) for c in active_clips)
+        outro_fade_frames = min(
+            exact_main_frames, max(0, int(round(outro_fade_sec * fps)))
+        )
+        outro_fade_start_frame = max(0, exact_main_frames - outro_fade_frames)
+        chosen_outro = pick_outro_track(outro_config.source_path, used_tracks=outro_used_tracks)
+        if chosen_outro is not None:
+            outro_buf = load_outro_buffer(
+                chosen_outro,
+                sample_rate=target_audio_rate,
+                max_sec=float(outro_config.max_outro_sec or 6.0),
+            )
+            if outro_buf.shape[1] > 0:
+                outro_chosen_name = chosen_outro.name
+            else:
+                outro_buf = None
 
     if subtitle_entries is not None:
         entries = list(subtitle_entries)
@@ -1398,7 +1590,6 @@ def assemble_video_with_subtitles(
 
     temp_mp4 = output_mp4.with_suffix(".assembling.mp4")
     temp_mp4.unlink(missing_ok=True)
-    target_audio_rate = 48000
     global_frame_idx = 0
     global_audio_samples = 0
     clip_offset_sec = 0.0
@@ -1455,7 +1646,18 @@ def assemble_video_with_subtitles(
                         if matched:
                             active_text = "\n".join(matched)
 
-                    if not active_text and not clip_title_text and frame.width == out_w and frame.height == out_h:
+                    in_fade_black = bool(
+                        use_outro
+                        and outro_fade_frames > 0
+                        and global_frame_idx >= outro_fade_start_frame
+                    )
+                    if (
+                        not active_text
+                        and not clip_title_text
+                        and not in_fade_black
+                        and frame.width == out_w
+                        and frame.height == out_h
+                    ):
                         out_vf = frame.reformat(width=out_w, height=out_h, format="yuv420p")
                     else:
                         if frame.width != out_w or frame.height != out_h:
@@ -1475,6 +1677,19 @@ def assemble_video_with_subtitles(
                             )
                         if active_text:
                             rgb_arr = _blend_overlay(rgb_arr, active_text, style, overlay_cache)
+                        if in_fade_black:
+                            progress = min(
+                                1.0,
+                                max(
+                                    0.0,
+                                    (global_frame_idx - outro_fade_start_frame + 1)
+                                    / float(max(1, outro_fade_frames)),
+                                ),
+                            )
+                            brightness = 0.5 * (1.0 + math.cos(progress * math.pi))
+                            rgb_arr = np.clip(
+                                np.round(rgb_arr.astype(np.float32) * brightness), 0, 255
+                            ).astype(np.uint8)
                         out_vf = av.VideoFrame.from_ndarray(rgb_arr, format="rgb24").reformat(
                             format="yuv420p"
                         )
@@ -1550,7 +1765,7 @@ def assemble_video_with_subtitles(
                         fade_out_sec=edge if clip_idx < len(active_clips) - 1 else 0.08,
                     )
 
-                if use_3bus:
+                if use_buffered_audio:
                     sfx_clip_buffers.append(audio_buf)
                     global_audio_samples += clip_target_samples
                 else:
@@ -1570,7 +1785,37 @@ def assemble_video_with_subtitles(
 
             clip_offset_sec = global_frame_idx / float(fps)
 
-        if aus is not None and use_3bus and global_audio_samples > 0:
+        main_video_frames = global_frame_idx
+        eff_outro_fade_frames = min(main_video_frames, outro_fade_frames) if use_outro else 0
+        outro_start_frame = max(0, main_video_frames - eff_outro_fade_frames)
+        outro_start_sample = int(round(outro_start_frame * target_audio_rate / fps))
+        outro_tail_frames = 0
+        if (
+            use_outro
+            and outro_config is not None
+            and outro_buf is not None
+            and outro_buf.shape[1] > 0
+            and outro_config.extend_black_tail
+        ):
+            needed_total_frames = int(
+                math.ceil((outro_start_sample + outro_buf.shape[1]) * fps / float(target_audio_rate))
+            )
+            outro_tail_frames = max(0, needed_total_frames - main_video_frames)
+            if outro_tail_frames > 0:
+                black_rgb = np.zeros((out_h, out_w, 3), dtype=np.uint8)
+                for _ in range(outro_tail_frames):
+                    if cancel_event and cancel_event.is_set():
+                        return False, "Đã hủy quá trình ghép video."
+                    bf = av.VideoFrame.from_ndarray(black_rgb, format="rgb24").reformat(
+                        format="yuv420p"
+                    )
+                    bf.pts = global_frame_idx
+                    bf.time_base = Fraction(1, fps)
+                    for pkt in vs.encode(bf):
+                        oc.mux(pkt)
+                    global_frame_idx += 1
+
+        if aus is not None and use_buffered_audio and global_frame_idx > 0:
             if cancel_event and cancel_event.is_set():
                 return False, "Đã hủy quá trình ghép video."
 
@@ -1579,7 +1824,27 @@ def assemble_video_with_subtitles(
                 if sfx_clip_buffers
                 else np.zeros((2, global_audio_samples), dtype=np.float32)
             )
-            total_aud_samples = sfx_full.shape[1]
+            main_aud_samples = sfx_full.shape[1]
+            total_aud_samples = (
+                int(round(global_frame_idx * target_audio_rate / fps))
+                if use_outro
+                else main_aud_samples
+            )
+            if use_outro and main_aud_samples > 0:
+                f_start = max(0, min(outro_start_sample, main_aud_samples))
+                f_len = main_aud_samples - f_start
+                if f_len > 1:
+                    t_out = np.linspace(0.0, np.pi, f_len, dtype=np.float32)
+                    sfx_full[:, f_start:main_aud_samples] *= 0.5 * (1.0 + np.cos(t_out))
+                elif f_len == 1:
+                    sfx_full[:, f_start] = 0.0
+            if main_aud_samples < total_aud_samples:
+                sfx_full = np.concatenate(
+                    [sfx_full, np.zeros((2, total_aud_samples - main_aud_samples), dtype=np.float32)],
+                    axis=1,
+                )
+            elif main_aud_samples > total_aud_samples:
+                sfx_full = sfx_full[:, :total_aud_samples]
 
             tts_buf: np.ndarray | None = None
             speech_mask: np.ndarray | None = None
@@ -1611,18 +1876,34 @@ def assemble_video_with_subtitles(
                 if chosen_bgm is not None:
                     if on_progress:
                         on_progress(90.0, f"🎵 Đang phủ nhạc nền liền mạch: {chosen_bgm.name}...")
-                    bgm_buf = load_bgm_buffer(
+                    bgm_main_len = min(main_aud_samples, total_aud_samples) if use_outro else total_aud_samples
+                    eff_bgm_fo = (
+                        max(float(bgm_config.fade_out_sec), outro_fade_sec)
+                        if use_outro
+                        else float(bgm_config.fade_out_sec)
+                    )
+                    bgm_core = load_bgm_buffer(
                         chosen_bgm,
-                        total_aud_samples,
+                        bgm_main_len,
                         sample_rate=target_audio_rate,
                         fade_in_sec=bgm_config.fade_in_sec,
-                        fade_out_sec=bgm_config.fade_out_sec,
+                        fade_out_sec=eff_bgm_fo,
                     )
+                    if bgm_main_len < total_aud_samples:
+                        bgm_buf = np.concatenate(
+                            [
+                                bgm_core,
+                                np.zeros((2, total_aud_samples - bgm_main_len), dtype=np.float32),
+                            ],
+                            axis=1,
+                        )
+                    else:
+                        bgm_buf = bgm_core
                     bgm_vol = float(bgm_config.volume)
                     bgm_chosen_name = chosen_bgm.name
 
             if on_progress:
-                on_progress(93.0, "🔊 Đang trộn âm thanh 3 lớp (SFX + Thoại + BGM) & chuẩn hóa...")
+                on_progress(93.0, "🔊 Đang trộn âm thanh & chuẩn hóa...")
 
             eff_sfx_duck = (
                 float(tts_config.sfx_duck_level)
@@ -1637,37 +1918,56 @@ def assemble_video_with_subtitles(
             eff_voice_vol = float(tts_config.voice_volume) if tts_config else 1.05
             eff_norm = bool(bgm_config.normalize_loudness) if bgm_config else True
 
+            def _overlay_outro(buf: np.ndarray) -> np.ndarray:
+                if not (use_outro and outro_config is not None and outro_buf is not None and outro_buf.shape[1] > 0):
+                    return buf
+                res = buf.copy()
+                st = max(0, min(outro_start_sample, total_aud_samples))
+                seg_len = min(outro_buf.shape[1], total_aud_samples - st)
+                if seg_len > 0:
+                    gain = np.float32(max(0.0, float(outro_config.volume)))
+                    res[:, st : st + seg_len] += outro_buf[:, :seg_len] * gain
+                return np.clip(res, -0.95, 0.95)
+
             if export_novoice_wav_path is not None:
-                novoice_audio = mix_three_bus_audio(
-                    sfx_full,
-                    None,
-                    None,
-                    bgm_buf,
-                    sample_rate=target_audio_rate,
-                    sfx_volume=1.0,
-                    voice_volume=0.0,
-                    bgm_volume=bgm_vol,
-                    normalize_loudness=eff_norm if bgm_buf is not None else False,
-                )
+                if use_3bus:
+                    novoice_audio = mix_three_bus_audio(
+                        sfx_full,
+                        None,
+                        None,
+                        bgm_buf,
+                        sample_rate=target_audio_rate,
+                        sfx_volume=1.0,
+                        voice_volume=0.0,
+                        bgm_volume=bgm_vol,
+                        normalize_loudness=eff_norm if bgm_buf is not None else False,
+                    )
+                else:
+                    novoice_audio = sfx_full.copy()
+                novoice_audio = _overlay_outro(novoice_audio)
                 saved_novoice_wav = save_stereo_wav(
                     novoice_audio,
                     pathlib.Path(export_novoice_wav_path),
                     sample_rate=target_audio_rate,
                 )
 
-            final_audio = mix_three_bus_audio(
-                sfx_full,
-                tts_buf,
-                speech_mask,
-                bgm_buf,
-                sample_rate=target_audio_rate,
-                sfx_volume=1.0,
-                voice_volume=eff_voice_vol,
-                bgm_volume=bgm_vol,
-                sfx_duck_during_speech=eff_sfx_duck,
-                bgm_duck_during_speech=eff_bgm_duck,
-                normalize_loudness=eff_norm,
-            )
+            if use_3bus:
+                final_audio = mix_three_bus_audio(
+                    sfx_full,
+                    tts_buf,
+                    speech_mask,
+                    bgm_buf,
+                    sample_rate=target_audio_rate,
+                    sfx_volume=1.0,
+                    voice_volume=eff_voice_vol,
+                    bgm_volume=bgm_vol,
+                    sfx_duck_during_speech=eff_sfx_duck,
+                    bgm_duck_during_speech=eff_bgm_duck,
+                    normalize_loudness=eff_norm,
+                )
+            else:
+                final_audio = sfx_full.copy()
+            final_audio = _overlay_outro(final_audio)
 
             enc_pts = 0
             for pos in range(0, total_aud_samples, 1024):
@@ -1711,6 +2011,11 @@ def assemble_video_with_subtitles(
             note_parts.append(f"file nền không giọng: {saved_novoice_wav.name}")
         if bgm_chosen_name:
             note_parts.append(f"🎵 BGM: {bgm_chosen_name}")
+        if use_outro:
+            if outro_chosen_name:
+                note_parts.append(f"😂 Outro: {outro_chosen_name} (tắt đen {outro_fade_sec:g}s)")
+            else:
+                note_parts.append(f"tắt đen cuối {outro_fade_sec:g}s")
         if saved_srt_note:
             note_parts.append(saved_srt_note)
         if clip_audio_fade_out_sec > 0.0:

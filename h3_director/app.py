@@ -55,6 +55,7 @@ from h3_director.postprocess import (
     BgmConfig,
     ClipSpec,
     FONT_PRESETS,
+    OutroConfig,
     PostProcessBatchItem,
     SUBTITLE_COLOR_PRESETS,
     SUBTITLE_POSITION_PRESETS,
@@ -65,6 +66,7 @@ from h3_director.postprocess import (
     build_script_post_clips,
     build_timeline_subtitles,
     compute_post_output_path,
+    encode_wav_bytes,
     export_bilingual_srt_files,
     export_script_srt_only,
     export_srt,
@@ -73,8 +75,11 @@ from h3_director.postprocess import (
     extract_last_frame,
     inspect_post_batch_item,
     list_bgm_mood_folders,
+    list_outro_sfx_presets,
+    load_outro_buffer,
     merge_videos_ffmpeg,
     parse_srt,
+    pick_outro_track,
     probe_video_info,
     render_item_title_on_image,
     render_subtitle_on_image,
@@ -401,6 +406,15 @@ class H3DirectorApp:
         self.var_post_bgm_volume = tk.StringVar(value="22")
         self.var_post_sfx_duck = tk.StringVar(value="42")
         self.var_post_normalize_audio = tk.BooleanVar(value=True)
+
+        # Post-processing Outro SFX & smooth fade-to-black
+        self.outro_dir = PROJECT_ROOT / "sfx_outro"
+        self._outro_preset_paths: dict[str, str] = {}
+        self.var_post_outro_enabled = tk.BooleanVar(value=False)
+        self.var_post_outro_source = tk.StringVar(value="")
+        self.var_post_outro_volume = tk.StringVar(value="90")
+        self.var_post_outro_fade_sec = tk.StringVar(value="1.8")
+        self.var_post_outro_extend_black = tk.BooleanVar(value=True)
 
         # Multi-JSON Batch Production Tab 6 state
         self.batch_script_paths: list[pathlib.Path] = []
@@ -1854,7 +1868,67 @@ class H3DirectorApp:
             textvariable=self.var_post_sfx_duck,
         ).pack(side=tk.LEFT, padx=(4, 0))
 
+        # ---- Outro SFX (Audience Laugh / Meme Sting) & Fade-to-Black ----
+        outro_lf = ttk.LabelFrame(
+            cfg_lf, text="😂 Hiệu ứng kết video & Tắt đen dần (Outro SFX)", padding=6
+        )
+        outro_lf.pack(fill=tk.X, pady=(0, 4))
+
+        outro_top = ttk.Frame(outro_lf)
+        outro_top.pack(fill=tk.X, pady=(0, 3))
+        ttk.Checkbutton(
+            outro_top,
+            text="Bật tiếng cười / SFX kết & tắt đen dần cuối video",
+            variable=self.var_post_outro_enabled,
+        ).pack(side=tk.LEFT)
+        ttk.Checkbutton(
+            outro_top,
+            text="Nối đen khớp hết audio",
+            variable=self.var_post_outro_extend_black,
+        ).pack(side=tk.RIGHT)
+
+        outro_row1 = ttk.Frame(outro_lf)
+        outro_row1.pack(fill=tk.X, pady=2)
+        ttk.Label(outro_row1, text="Kho / File:").pack(side=tk.LEFT)
+        self.cmb_post_outro_source = ttk.Combobox(
+            outro_row1,
+            textvariable=self.var_post_outro_source,
+            width=18,
+        )
+        self.cmb_post_outro_source.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=4)
+        ttk.Button(
+            outro_row1, text="▶ Nghe", width=7, command=self._on_post_preview_outro
+        ).pack(side=tk.LEFT, padx=(0, 2))
+        ttk.Button(
+            outro_row1, text="File...", width=6, command=self._on_post_browse_outro_file
+        ).pack(side=tk.LEFT, padx=(0, 2))
+        ttk.Button(
+            outro_row1, text="Thư mục...", width=9, command=self._on_post_browse_outro_dir
+        ).pack(side=tk.LEFT)
+
+        outro_row2 = ttk.Frame(outro_lf)
+        outro_row2.pack(fill=tk.X, pady=(2, 0))
+        ttk.Label(outro_row2, text="Âm lượng (%):").pack(side=tk.LEFT)
+        ttk.Spinbox(
+            outro_row2,
+            from_=20,
+            to=150,
+            increment=5,
+            width=5,
+            textvariable=self.var_post_outro_volume,
+        ).pack(side=tk.LEFT, padx=(4, 10))
+        ttk.Label(outro_row2, text="Tắt đen dần (s):").pack(side=tk.LEFT)
+        ttk.Spinbox(
+            outro_row2,
+            from_=0.5,
+            to=5.0,
+            increment=0.2,
+            width=5,
+            textvariable=self.var_post_outro_fade_sec,
+        ).pack(side=tk.LEFT, padx=(4, 0))
+
         self._refresh_bgm_mood_presets()
+        self._refresh_outro_sfx_presets()
         self._on_post_tts_engine_changed()
 
         out_row = ttk.Frame(right_footer)
@@ -7166,6 +7240,89 @@ class H3DirectorApp:
         if not self.var_post_bgm_source.get().strip() and labels:
             self.var_post_bgm_source.set(labels[0])
 
+    def _refresh_outro_sfx_presets(self) -> None:
+        presets = list_outro_sfx_presets(self.outro_dir)
+        self._outro_preset_paths = {label: str(p) for label, p in presets}
+        labels = tuple(self._outro_preset_paths.keys())
+        if hasattr(self, "cmb_post_outro_source"):
+            self.cmb_post_outro_source["values"] = labels
+        if not self.var_post_outro_source.get().strip() and labels:
+            self.var_post_outro_source.set(labels[0])
+
+    def _on_post_browse_outro_file(self) -> None:
+        init_dir = str(self.outro_dir if self.outro_dir.is_dir() else PROJECT_ROOT)
+        path = filedialog.askopenfilename(
+            title="Chọn 1 file audio kết video (tiếng cười khán giả / SFX)",
+            initialdir=init_dir,
+            filetypes=[
+                ("Audio files", "*.wav *.mp3 *.ogg *.m4a *.flac"),
+                ("All files", "*.*"),
+            ],
+        )
+        if path:
+            self.var_post_outro_source.set(path)
+            self.var_post_outro_enabled.set(True)
+
+    def _on_post_browse_outro_dir(self) -> None:
+        init_dir = str(self.outro_dir if self.outro_dir.is_dir() else PROJECT_ROOT)
+        path = filedialog.askdirectory(
+            title="Chọn thư mục SFX kết video (tự bốc ngẫu nhiên mỗi tập 1 hiệu ứng)",
+            initialdir=init_dir,
+        )
+        if path:
+            self.var_post_outro_source.set(path)
+            self.var_post_outro_enabled.set(True)
+
+    def _on_post_preview_outro(self) -> None:
+        raw_src = self.var_post_outro_source.get().strip()
+        resolved_src = self._outro_preset_paths.get(raw_src, raw_src)
+        chosen = pick_outro_track(resolved_src)
+        if chosen is None or not chosen.is_file():
+            messagebox.showwarning(
+                "Chưa có file audio",
+                "Không tìm thấy file hiệu ứng kết video hợp lệ để nghe thử.",
+            )
+            return
+        try:
+            vol = max(0.0, min(1.5, float(self.var_post_outro_volume.get() or 90.0) / 100.0))
+        except (TypeError, ValueError):
+            vol = 0.90
+
+        self.log(f"[Outro] Đang phát thử: {chosen.name}")
+
+        def _play() -> None:
+            try:
+                buf = load_outro_buffer(chosen, sample_rate=48000, max_sec=6.0)
+                if buf.shape[1] <= 0:
+                    return
+                wav_bytes = encode_wav_bytes(buf * np.float32(vol), sample_rate=48000)
+                import winsound
+
+                winsound.PlaySound(wav_bytes, winsound.SND_MEMORY | winsound.SND_ASYNC)
+            except Exception as exc:
+                self.root.after(0, lambda e=exc: self.log(f"[Outro] Lỗi nghe thử: {e}"))
+
+        threading.Thread(target=_play, daemon=True).start()
+
+    def _current_outro_config(self) -> OutroConfig:
+        raw_src = self.var_post_outro_source.get().strip()
+        resolved_src = self._outro_preset_paths.get(raw_src, raw_src)
+        try:
+            vol = max(0.0, min(1.5, float(self.var_post_outro_volume.get() or 90.0) / 100.0))
+        except (TypeError, ValueError):
+            vol = 0.90
+        try:
+            fade_sec = max(0.0, min(6.0, float(self.var_post_outro_fade_sec.get() or 1.8)))
+        except (TypeError, ValueError):
+            fade_sec = 1.8
+        return OutroConfig(
+            enabled=bool(self.var_post_outro_enabled.get()),
+            source_path=resolved_src,
+            volume=vol,
+            fade_to_black_sec=fade_sec,
+            extend_black_tail=bool(self.var_post_outro_extend_black.get()),
+        )
+
     def _on_post_tts_engine_changed(self, _event=None) -> None:
         engine = TTS_ENGINE_PRESETS.get(self.var_post_tts_engine.get(), "vieneu")
         if engine == "edge":
@@ -8004,6 +8161,7 @@ class H3DirectorApp:
         crf = self._current_post_crf()
         tts_cfg = self._current_tts_dub_config()
         bgm_cfg = self._current_bgm_config()
+        outro_cfg = self._current_outro_config()
         voice_wav_out = (
             out_mp4.with_name(f"{out_mp4.stem}_voice.wav")
             if (tts_cfg.enabled and bool(self.var_post_export_voice_wav.get()))
@@ -8035,6 +8193,8 @@ class H3DirectorApp:
             overlay_tags.append(f"lồng tiếng {tts_cfg.engine}")
         if bgm_cfg.enabled and bgm_cfg.source_path:
             overlay_tags.append("nhạc nền liền mạch")
+        if outro_cfg.enabled:
+            overlay_tags.append(f"outro tắt đen {outro_cfg.fade_to_black_sec:g}s")
         if fade_out_sec > 0.0:
             overlay_tags.append(f"fade-out nhạc {fade_out_sec:g}s cuối mỗi cảnh")
         overlay_note = " + ".join(overlay_tags) if overlay_tags else "không gắn sub"
@@ -8056,6 +8216,7 @@ class H3DirectorApp:
                 clip_audio_fade_in_sec=fade_in_sec,
                 tts_config=tts_cfg,
                 bgm_config=bgm_cfg,
+                outro_config=outro_cfg,
                 crf=crf,
                 on_progress=self._set_progress,
                 cancel_event=self.post_cancel_event,
@@ -8145,6 +8306,7 @@ class H3DirectorApp:
         crf = self._current_post_crf()
         tts_cfg = self._current_tts_dub_config()
         bgm_cfg = self._current_bgm_config()
+        outro_cfg = self._current_outro_config()
         export_voice_wav = bool(self.var_post_export_voice_wav.get())
         outputs_dir = self.outputs_dir
 
@@ -8192,6 +8354,7 @@ class H3DirectorApp:
 
         def _worker() -> None:
             bgm_used_tracks: set[pathlib.Path] = set()
+            outro_used_tracks: set[pathlib.Path] = set()
             done_count = 0
             failed_list: list[tuple[str, str]] = []
             last_ok_output: pathlib.Path | None = None
@@ -8277,6 +8440,8 @@ class H3DirectorApp:
                     tts_config=tts_cfg,
                     bgm_config=bgm_cfg,
                     bgm_used_tracks=bgm_used_tracks,
+                    outro_config=outro_cfg,
+                    outro_used_tracks=outro_used_tracks,
                     crf=crf,
                     on_progress=_item_progress,
                     cancel_event=self.post_cancel_event,
@@ -8736,6 +8901,7 @@ class H3DirectorApp:
         if auto_merge_dub_nosub:
             tts_cfg.enabled = True
         bgm_cfg = self._current_bgm_config()
+        outro_cfg = self._current_outro_config()
         export_voice_wav = bool(self.var_post_export_voice_wav.get())
 
         self._start_batch_production_worker(
@@ -8752,6 +8918,7 @@ class H3DirectorApp:
             post_crf=post_crf,
             tts_config=tts_cfg,
             bgm_config=bgm_cfg,
+            outro_config=outro_cfg,
             export_voice_wav=export_voice_wav,
         )
 
@@ -8770,6 +8937,7 @@ class H3DirectorApp:
         post_crf: int,
         tts_config: TtsDubConfig | None = None,
         bgm_config: BgmConfig | None = None,
+        outro_config: OutroConfig | None = None,
         export_voice_wav: bool = True,
     ) -> None:
         self.cancel_event.clear()
@@ -8998,6 +9166,7 @@ class H3DirectorApp:
                         merge_queue: queue.Queue[int | None] = queue.Queue()
                         merge_thread: threading.Thread | None = None
                         batch_bgm_used: set[pathlib.Path] = set()
+                        batch_outro_used: set[pathlib.Path] = set()
 
                         def _merge_script_ctx(script_idx: int) -> None:
                             ctx = script_contexts[script_idx]
@@ -9108,6 +9277,8 @@ class H3DirectorApp:
                                 tts_config=tts_config,
                                 bgm_config=bgm_config,
                                 bgm_used_tracks=batch_bgm_used,
+                                outro_config=outro_config,
+                                outro_used_tracks=batch_outro_used,
                                 crf=post_crf,
                                 cancel_event=self.cancel_event,
                             )
